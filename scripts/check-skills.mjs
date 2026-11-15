@@ -55,11 +55,19 @@ for (const phrase of [
   '充分公开',
   '不生成权利要求',
   '正式申请说明书',
+  'references/corpus-derived-writing-rules.md',
+  'references/section-language-patterns.md',
+  'references/figure-and-table-patterns.md',
   'references/research-and-prior-art.md',
   'references/technical-writing-and-evidence.md',
   'references/data-model-disclosure.md',
   'references/figures-and-delivery.md',
-  'references/review-and-handoff.md'
+  'references/review-and-handoff.md',
+  'assets/technical-disclosure-template.md',
+  '硬件与测试型',
+  '硬件、算法与边缘推理型',
+  '有状态模型与实时系统型',
+  '外部正文不得出现阶段确认稿'
 ]) {
   if (!disclosure.includes(phrase)) errors.push(`patent-disclosure: missing required guidance: ${phrase}`);
 }
@@ -71,6 +79,9 @@ if (disclosure.includes('保密等级') || disclosure.includes('保密范围')) 
 }
 
 const references = [
+  'corpus-derived-writing-rules.md',
+  'section-language-patterns.md',
+  'figure-and-table-patterns.md',
   'research-and-prior-art.md',
   'technical-writing-and-evidence.md',
   'data-model-disclosure.md',
@@ -85,6 +96,29 @@ for (const reference of references) {
   } catch {
     errors.push(`patent-disclosure/references/${reference}: missing reference`);
   }
+}
+
+const templatePath = join(disclosureRoot, 'assets', 'technical-disclosure-template.md');
+try {
+  const template = await readFile(templatePath, 'utf8');
+  for (const section of [
+    '## 一、发明创造的技术方案名称',
+    '## 二、技术方案应用的技术领域',
+    '## 三、背景技术',
+    '## 四、本发明内容',
+    '## 五、本发明技术方案的优点',
+    '## 六、本发明的其他替代方案',
+    '## 七、附图及附图说明',
+    '## 八、具体实施方式',
+    '## 九、主要创新点及代理师重点关注内容'
+  ]) {
+    if (!template.includes(section)) errors.push(`technical-disclosure-template.md: missing ${section}`);
+  }
+  for (const forbidden of ['阶段确认稿', '待申请人确认', '内部成熟度', '本文处理方式', '证据等级']) {
+    if (template.includes(forbidden)) errors.push(`technical-disclosure-template.md: internal marker remains: ${forbidden}`);
+  }
+} catch {
+  errors.push('technical-disclosure-template.md: missing template');
 }
 
 const actual = (await readdir(root, { withFileTypes: true }))

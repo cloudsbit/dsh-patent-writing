@@ -8,8 +8,12 @@
 
 ### `patent-disclosure`
 
-唯一的专利技能入口，包含以下内部参考模块：
+唯一的专利技能入口，包含以下内部参考模块和模板：
 
+- `references/corpus-derived-writing-rules.md`：由三份人工校准交底书提炼的九段式结构、三类二级结构和段落写法。
+- `references/section-language-patterns.md`：技术领域、背景、数据流、硬件连接、公式、状态、效果和替代方案的行文范式。
+- `references/figure-and-table-patterns.md`：结构图、流程图、时序图、状态图、图注和允许使用的技术表格。
+- `assets/technical-disclosure-template.md`：可直接填写的九段式正文与附录模板。
 - `references/research-and-prior-art.md`：检索词、来源、对比文件和差异账本。
 - `references/technical-writing-and-evidence.md`：技术建模、九段式写作、公式、效果和验证。
 - `references/data-model-disclosure.md`：机器学习、强化学习、数据平稳化、训练和在线推理专项检查。
@@ -47,7 +51,7 @@
 ```powershell
 npm test
 npm pack
-dsh plugin --profile desktop add "file:D:/Github/dsh-patent-writing/dsh-plugin-patent-writing-0.3.1.tgz"
+dsh plugin --profile desktop add "file:D:/Github/dsh-patent-writing/dsh-plugin-patent-writing-0.4.0.tgz"
 node scripts/install-skills.mjs
 node scripts/install-skills.mjs --check
 dsh --profile desktop --dump-config
@@ -58,11 +62,14 @@ dsh --profile desktop --dump-config
 ## 设计原则
 
 - 技术交底固定采用“填写前须知＋九段式正文＋附录”，不把论文或研究报告作为交付定位。
+- 九段骨架固定，二级结构根据硬件测试型、边缘算法型和有状态实时系统型变化。
 - 正文明确区分总体方案与具体实施方式，代理师先理解主链，再获得可复现细节。
 - 术语、缩写、完整可实现性和充分公开均有明确检查门禁。
 - 公式必须有变量、单位、假设和适用范围；算法必须说明输入、判据、状态和失败路径。
-- 机器学习方案必须额外说明数据、标签、平稳化、训练、在线推理、版本和实验对照。
-- 已实现、已确定设计、助手建议和待验证效果必须分开。
+- 机器学习方案必须额外说明数据、标签、训练、在线推理、版本和验证依据。
+- 内部事实分级和审核信息不进入外部交底；外部正文只写技术方案、必要实施条件和需测定的参数。
+- 表格只用于模块关系、参数、数据字段、状态迁移、测试矩阵和符号定义，不包装叙述性论证。
+- 附图分别表达结构、流程、时序、状态或部署，图号、图注、正文引用和实际图片必须一致。
 - 未完成的检索、测试和样机不阻止交底撰写，但不能被写成已完成结果。
 - 参考其他专利时只借鉴版式，不复制其他发明的权利要求或正式申请内容。
 - 一个插件只保留一个专利技能入口，内部参考文件不是独立阶段。
