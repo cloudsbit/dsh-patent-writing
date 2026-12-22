@@ -46,7 +46,15 @@ Google Patents 对短时间高频请求会按出口 IP 返回 503/429 甚至临�
 
 对调用方（Skill/prompt）的影响：遇到 `blocked: true` 且 `blocked_reason` 含 "circuit breaker open" 时，**不要立即重试**——等待熔断暂停结束后再发起；同样的查询在 24h 内重复发起会直接命中缓存，不计入限流配额。修改以上阈值请调整 `guard.go` 顶部常量。
 
-另外注意：Google `/xhr/query` 端点要求嵌套参数形式 `?url=<双层百分号编码的 expr=...>`（v0.6.3 及之前使用的顶层 `?expr=` 会被 400 拒绝）。
+另外注意：Google `/xhr/query` 端点要求嵌套参数形式 `?url=<双层百分号编码的 expr=...>`（v0.6.3 及之前的顶层 `?expr=` 会 400）。
+
+## 结构化错误与诊断（v0.8.0）
+
+v0.8.0 把"上游不可用"从一段文字升级为机器可读契约，防止 Agent 在封锁期间反复调用：
+
+- **结构化错误**：`search_cn_patents` / `get_patent_detail` 在 blocked 时额外返回 `error` 对象 `{code, message, provider, retryable, retry_after_secs}`。错误码：`GOOGLE_PATENTS_TEMPORARILY_UNAVAILABLE`（503/408 或熔断中）、`GOOGLE_PATENTS_RATE_LIMITED`（429）、`GOOGLE_PATENTS_FORBIDDEN`（403，不自动重试）、`GOOGLE_PATENTS_CHALLENGE_PAGE`（200 但实为 HTML 挑战页）、`GOOGLE_PATENTS_PARSE_ERROR`、`GOOGLE_PATENTS_TRANSPORT_ERROR`。熔断期间 `retry_after_secs` 直接取熔断剩余秒数。
+- **Agent 防重复调用约束**：两个工具的描述都写明——收到 TEMPORARILY_UNAVAILABLE / RATE_LIMITED 时，在 `retry_after_secs` 内不得再次调用，应告知用户或改用其他数据源。
+- **`diagnose_patent_provider` 工具**：低频探测（结果缓存 5 分钟，不带任何 cookie/凭据，不绕过熔断器），输出代理配置与连通性、`google.com` 与 `patents.google.com` 各自状态、熔断状态，以及 `diagnosis` 判定：`network_or_proxy_failure`（代理/网络不通）、`domain_specific_upstream_failure`（google.com 正常但 patents 域拒绝——即"域名级故障，不能断言整个 IP 被封"）、`breaker_cooldown`（上游已恢复但熔断还在冷却）、`upstream_ok`。
 
 ## Build / run
 

@@ -15,9 +15,9 @@ import (
 
 func main() {
 	client := patent.NewClient(45 * time.Second)
-	mcpServer := server.NewMCPServer("go-patent-mcp", "0.7.0")
+	mcpServer := server.NewMCPServer("go-patent-mcp", "0.8.0")
 	tool := mcp.NewTool("search_cn_patents",
-		mcp.WithDescription("Search Chinese patent publications through the Google Patents web index (JSON endpoint). Returns candidate records for prior-art review; zero hits can also mean blocked access or the 18-month publication blind spot, so check blocked/parse_ok in the response. Not a legal novelty conclusion."),
+		mcp.WithDescription("Search Chinese patent publications through the Google Patents web index (JSON endpoint). Returns candidate records for prior-art review; zero hits can also mean blocked access or the 18-month publication blind spot, so check blocked/parse_ok in the response. Not a legal novelty conclusion. IMPORTANT retry discipline: if the response contains error.code GOOGLE_PATENTS_TEMPORARILY_UNAVAILABLE or GOOGLE_PATENTS_RATE_LIMITED, do NOT call this tool again until retry_after_secs has elapsed; tell the user the data source is temporarily unavailable, or use diagnose_patent_provider / an alternative patent source instead."),
 		mcp.WithString("query", mcp.Description("Structured mode (default): technical keywords matched per term_mode (phrase = exact phrase, terms = whitespace-split quoted terms AND-joined — use terms for prior-art recall). Raw mode (raw_expression=true): a complete Google Patents expression, passed through as-is; date params still apply and field params are rejected")),
 		mcp.WithString("title", mcp.Description("Title keywords; mapped to the (ti) field operator")),
 		mcp.WithString("abstract", mcp.Description("Abstract keywords; mapped to the (ab) field operator")),
@@ -95,7 +95,7 @@ func main() {
 		return mcp.NewToolResultText(string(payload)), nil
 	})
 	detailTool := mcp.NewTool("get_patent_detail",
-		mcp.WithDescription("Fetch one patent's detail page from Google Patents: abstract, claims, legal status/events, applicant, inventors, dates, IPC/CPC codes, backward citations, similar documents and worldwide family. Use it to verify a candidate found by search_cn_patents before citing it in a disclosure. Fields are best-effort; blocked/parse_ok must be checked."),
+		mcp.WithDescription("Fetch one patent's detail page from Google Patents: abstract, claims, legal status/events, applicant, inventors, dates, IPC/CPC codes, backward citations, similar documents and worldwide family. Use it to verify a candidate found by search_cn_patents before citing it in a disclosure. Fields are best-effort; blocked/parse_ok must be checked. IMPORTANT retry discipline: if the response contains error.code GOOGLE_PATENTS_TEMPORARILY_UNAVAILABLE or GOOGLE_PATENTS_RATE_LIMITED, do NOT call this tool again until retry_after_secs has elapsed; tell the user the data source is temporarily unavailable, or use diagnose_patent_provider / an alternative patent source instead."),
 		mcp.WithString("publication_number", mcp.Required(), mcp.Description("Patent publication number, e.g. CN123456A, US2024000123A1")),
 		mcp.WithNumber("claims_limit", mcp.Description("Maximum number of claims to return (0 = all; default 20)")),
 	)
@@ -125,6 +125,19 @@ func main() {
 		}
 		return mcp.NewToolResultText(string(payload)), nil
 	})
+
+	diagnoseTool := mcp.NewTool("diagnose_patent_provider",
+		mcp.WithDescription("Run low-frequency, cached (5 min) connectivity probes to classify patent upstream failures: proxy config, google.com vs patents.google.com status, circuit-breaker state, and a diagnosis verdict. Call this when search_cn_patents or get_patent_detail returns blocked=true; do NOT use it to probe whether a block has lifted — results are cached and probes do not bypass the circuit breaker. No cookies or credentials are sent or logged."),
+	)
+	mcpServer.AddTool(diagnoseTool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		diagnosis := client.Diagnose(ctx)
+		payload, err := json.MarshalIndent(diagnosis, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("encode diagnosis: %w", err)
+		}
+		return mcp.NewToolResultText(string(payload)), nil
+	})
+
 	if err := server.ServeStdio(mcpServer); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

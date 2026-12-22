@@ -79,6 +79,7 @@ type fetchError struct {
 	retryable  bool
 	retryAfter time.Duration // honored for 429 responses
 	msg        string
+	code       string // structured MCPError code for the agent-facing contract
 }
 
 func (e *fetchError) Error() string { return e.msg }
@@ -96,7 +97,7 @@ func NewClient(timeout time.Duration) *Client {
 	}
 	return &Client{
 		httpClient: &http.Client{Timeout: timeout},
-		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.7.0",
+		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.8.0",
 		maxRetries: 3,
 		guard:      newGuard(),
 	}
@@ -310,7 +311,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 		return SearchResponse{
 			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
 			RetrievedAt: nowUTC(), Page: page, Count: 0, ParseOK: false, Blocked: true,
-			BlockedReason: lastErr.Error(), Notice: defaultNotice,
+			BlockedReason: lastErr.Error(), Error: c.structuredError(lastErr), Notice: defaultNotice,
 		}, nil
 	}
 
@@ -318,7 +319,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 		return SearchResponse{
 			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
 			RetrievedAt: nowUTC(), Page: page, Count: 0, ParseOK: false, Blocked: true,
-			BlockedReason: reason, Notice: defaultNotice,
+			BlockedReason: reason, Error: challengeError(), Notice: defaultNotice,
 		}, nil
 	}
 
@@ -333,6 +334,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 	if parseErr != nil {
 		resp.Blocked = true
 		resp.BlockedReason = parseErr.Error()
+		resp.Error = &MCPError{Code: CodeParseError, Message: parseErr.Error(), Provider: "google_patents", Retryable: false}
 	}
 	if len(parseWarnings) > 0 {
 		fmt.Fprintf(os.Stderr, "WARN parse warnings for %q: %s\n", expr, strings.Join(parseWarnings, "; "))
@@ -355,11 +357,13 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 	body, lastErr := c.fetchCached(ctx, detailURL, cacheTTLDetail)
 	if lastErr != nil {
 		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(),
-			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: lastErr.Error(), Notice: detailNotice}, nil
+			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: lastErr.Error(),
+			Error: c.structuredError(lastErr), Notice: detailNotice}, nil
 	}
 	if blocked, reason := sniffBlocked(body); blocked {
 		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(),
-			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: reason, Notice: detailNotice}, nil
+			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: reason,
+			Error: challengeError(), Notice: detailNotice}, nil
 	}
 	resp, parseErr := ParseDetailPage(body, pub, claimsLimit)
 	resp.Source = sourceLabel()
@@ -371,6 +375,7 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 		resp.ParseOK = false
 		resp.Blocked = true
 		resp.BlockedReason = parseErr.Error()
+		resp.Error = &MCPError{Code: CodeParseError, Message: parseErr.Error(), Provider: "google_patents", Retryable: false}
 		resp.Notice = detailNotice
 	}
 	return resp, nil
@@ -388,7 +393,7 @@ func (c *Client) fetch(ctx context.Context, requestURL string) ([]byte, error) {
 	req.Header.Set("Referer", "https://patents.google.com/")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, &fetchError{retryable: true, msg: fmt.Sprintf("Google Patents request failed: %v", err)}
+		return nil, &fetchError{retryable: true, code: CodeTransportError, msg: fmt.Sprintf("Google Patents request failed (proxy/network): %v", err)}
 	}
 	defer resp.Body.Close()
 	// Read one byte past the cap so an oversized body is detected explicitly
@@ -396,24 +401,24 @@ func (c *Client) fetch(ctx context.Context, requestURL string) ([]byte, error) {
 	const maxBodySize = 8 << 20
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
 	if readErr != nil {
-		return nil, &fetchError{retryable: true, msg: fmt.Sprintf("read response: %v", readErr)}
+		return nil, &fetchError{retryable: true, code: CodeTransportError, msg: fmt.Sprintf("read response: %v", readErr)}
 	}
 	if len(raw) > maxBodySize {
-		return nil, &fetchError{status: resp.StatusCode, retryable: false, msg: fmt.Sprintf("response_too_large: upstream body exceeds %d MiB limit", maxBodySize>>20)}
+		return nil, &fetchError{status: resp.StatusCode, retryable: false, code: CodeParseError, msg: fmt.Sprintf("response_too_large: upstream body exceeds %d MiB limit", maxBodySize>>20)}
 	}
 	body := raw
 	status := resp.StatusCode
 	switch {
 	case status == http.StatusTooManyRequests:
-		return nil, &fetchError{status: status, retryable: true, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")), msg: "Google Patents returned HTTP 429 (rate limited; backing off per Retry-After)"}
+		return nil, &fetchError{status: status, retryable: true, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")), code: CodeRateLimited, msg: "Google Patents returned HTTP 429 (rate limited; backing off per Retry-After)"}
 	case status == http.StatusRequestTimeout:
-		return nil, &fetchError{status: status, retryable: true, msg: "Google Patents returned HTTP 408 (request timeout; retrying)"}
+		return nil, &fetchError{status: status, retryable: true, code: CodeTempUnavailable, msg: "Google Patents returned HTTP 408 (request timeout; retrying)"}
 	case status == http.StatusForbidden || status == http.StatusUnauthorized:
-		return nil, &fetchError{status: status, retryable: false, msg: fmt.Sprintf("Google Patents returned HTTP %d (access denied; consider proxy configuration; not retried)", status)}
+		return nil, &fetchError{status: status, retryable: false, code: CodeForbidden, msg: fmt.Sprintf("Google Patents returned HTTP %d (access denied; consider proxy configuration; not retried)", status)}
 	case status >= 500:
-		return nil, &fetchError{status: status, retryable: true, msg: fmt.Sprintf("Google Patents returned HTTP %d (server error; retrying)", status)}
+		return nil, &fetchError{status: status, retryable: true, code: CodeTempUnavailable, msg: fmt.Sprintf("Google Patents returned HTTP %d (server error; retrying)", status)}
 	case status != http.StatusOK:
-		return nil, &fetchError{status: status, retryable: false, msg: fmt.Sprintf("Google Patents returned HTTP %d", status)}
+		return nil, &fetchError{status: status, retryable: false, code: CodeTempUnavailable, msg: fmt.Sprintf("Google Patents returned HTTP %d", status)}
 	}
 	return body, nil
 }
@@ -439,3 +444,51 @@ func parseRetryAfter(value string) time.Duration {
 func sourceLabel() string { return "Google Patents (web index; not an official CNIPA API)" }
 
 func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// structuredError maps a transport/HTTP failure (or an open circuit breaker)
+// into the agent-facing MCPError contract. Breaker state contributes the
+// retry_after_secs so the agent can honor the pause without probing.
+func (c *Client) structuredError(err error) *MCPError {
+	open, secs, reason := c.guard.breakerState()
+	if fe, ok := err.(*fetchError); ok {
+		retryable := fe.retryable
+		retryAfter := 0
+		if fe.retryAfter > 0 {
+			retryAfter = int(fe.retryAfter.Seconds()) + 1
+		}
+		if open && retryAfter < secs {
+			retryAfter = secs
+		}
+		code := fe.code
+		if code == "" {
+			code = CodeTempUnavailable
+		}
+		return &MCPError{
+			Code: code, Message: fe.msg, Provider: "google_patents",
+			Retryable: retryable, RetryAfterSecs: retryAfter,
+		}
+	}
+	// Non-fetchError while the breaker is open (fast-fail from guard.wait).
+	if open {
+		return &MCPError{
+			Code: CodeTempUnavailable, Message: reason, Provider: "google_patents",
+			Retryable: true, RetryAfterSecs: secs,
+		}
+	}
+	return &MCPError{
+		Code: CodeTransportError, Message: err.Error(), Provider: "google_patents",
+		Retryable: true,
+	}
+}
+
+// challengeError builds the structured error for an HTTP-200 body that is
+// actually an HTML challenge/consent page: parseable nothing, retryable only
+// after a pause (the breaker has usually tripped on an earlier signal).
+func challengeError() *MCPError {
+	return &MCPError{
+		Code: CodeChallenge,
+		Message: "upstream returned an HTML challenge/consent page instead of JSON; " +
+			"results unavailable — do not treat as zero hits",
+		Provider: "google_patents", Retryable: true,
+	}
+}

@@ -18,6 +18,28 @@ type Result struct {
 	PatentURL       string   `json:"patent_url"`
 }
 
+// MCPError is the structured error contract between the MCP server and the
+// calling agent. When Error is non-nil the result list is NOT evidence of
+// absence; the agent must honor Retryable/RetryAfterSecs and must not repeat
+// the call until retry_after_secs has elapsed (or the diagnosis changes).
+type MCPError struct {
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	Provider       string `json:"provider"`
+	Retryable      bool   `json:"retryable"`
+	RetryAfterSecs int    `json:"retry_after_secs,omitempty"`
+}
+
+// Structured error codes, surfaced verbatim so agents can branch on them.
+const (
+	CodeTempUnavailable = "GOOGLE_PATENTS_TEMPORARILY_UNAVAILABLE" // 503 or circuit breaker open
+	CodeRateLimited     = "GOOGLE_PATENTS_RATE_LIMITED"            // 429
+	CodeForbidden       = "GOOGLE_PATENTS_FORBIDDEN"               // 403: do not auto-retry
+	CodeChallenge       = "GOOGLE_PATENTS_CHALLENGE_PAGE"          // 200 with HTML challenge/consent page
+	CodeTransportError  = "GOOGLE_PATENTS_TRANSPORT_ERROR"         // proxy/network unreachable or timeout
+	CodeParseError      = "GOOGLE_PATENTS_PARSE_ERROR"             // payload unreadable / schema drift
+)
+
 // SearchResponse is the MCP-facing result envelope. Blocked/ParseOK exist so a
 // caller can distinguish "no hits" from "the upstream page could not be read";
 // an empty result list must never be read as proof that prior art does not exist.
@@ -34,8 +56,9 @@ type SearchResponse struct {
 	Count         int      `json:"count"`
 	Results       []Result `json:"results"`
 	ParseOK       bool     `json:"parse_ok"`
-	Blocked       bool     `json:"blocked"`
-	BlockedReason string   `json:"blocked_reason,omitempty"`
+	Error         *MCPError `json:"error,omitempty"`
+	Blocked       bool      `json:"blocked"`
+	BlockedReason string    `json:"blocked_reason,omitempty"`
 	// ParseWarnings lists structural oddities (schema drift, entries missing
 	// publication numbers) that do not block but weaken confidence in a zero
 	// or partial result. The Skill must surface them next to any "no hits" claim.
@@ -96,6 +119,7 @@ type DetailResponse struct {
 	RetrievedAt           string              `json:"retrieved_at"`
 	ParseOK               bool                `json:"parse_ok"`
 	ParseWarnings         []string            `json:"parse_warnings,omitempty"`
+	Error                 *MCPError           `json:"error,omitempty"`
 	Blocked               bool                `json:"blocked"`
 	BlockedReason         string              `json:"blocked_reason,omitempty"`
 	Notice                string              `json:"notice"`

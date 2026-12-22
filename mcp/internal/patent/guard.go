@@ -195,3 +195,19 @@ func cacheKey(rawURL string) string {
 	sum := sha256.Sum256([]byte(rawURL))
 	return hex.EncodeToString(sum[:])
 }
+
+// breakerState reports the shared circuit breaker so tool handlers can embed
+// remaining pause time into structured errors instead of the agent guessing.
+func (g *guard) breakerState() (open bool, remainingSecs int, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.openUntil.IsZero() {
+		return false, 0, ""
+	}
+	now := time.Now()
+	if !now.Before(g.openUntil) {
+		return false, 0, ""
+	}
+	return true, int(g.openUntil.Sub(now).Round(time.Second).Seconds()) + 1, g.openReason
+}
+
