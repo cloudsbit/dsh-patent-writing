@@ -32,6 +32,7 @@ npm run mcp:enable   # 渲染 overlay 到 ~/.dsh/patent-mcp.cordis.yml，并打�
 - `references/section-language-patterns.md`：技术领域、背景、数据流、硬件连接、公式、状态、效果和替代方案的行文范式。
 - `references/figure-and-table-patterns.md`：结构图、流程图、时序图、状态图、图注和允许使用的技术表格。
 - `assets/technical-disclosure-template.md`：可直接填写的九段式正文与附录模板。
+- `references/feature-mining.md`：阶段 -1——功能点挖掘（分层盘点 workspace、机制级特征候选台账、落盘结构）。
 - `references/technology-assessment.md`：第一阶段——技术方案评估（查新、逐项对比、三档建议或暂缓）。
 - `references/interview-and-ready-gate.md`：第二阶段——技术访谈与 ready 门禁（五方对齐，未确认不成稿）。
 - `references/research-and-prior-art.md`：检索词、来源、对比文件和差异账本。

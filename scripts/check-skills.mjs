@@ -79,6 +79,7 @@ if (disclosure.includes('保密等级') || disclosure.includes('保密范围')) 
 }
 
 const references = [
+  'feature-mining.md',
   'technology-assessment.md',
   'interview-and-ready-gate.md',
   'corpus-derived-writing-rules.md',

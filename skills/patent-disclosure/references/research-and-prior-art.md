@@ -27,7 +27,7 @@
 
 ## 对比文件账本
 
-候选文件至少记录：
+账本落盘到项目的 `reference/prior-art.md`（目录结构见 feature-mining.md 的"落盘结构"一节）；随附的检索式、渠道、命中数与被拦/失败记录写入 `reference/search-history.md`。候选文件至少记录：
 
 | 字段 | 内容 |
 | --- | --- |
