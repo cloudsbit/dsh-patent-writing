@@ -4,9 +4,11 @@
 // absolute path and picks the per-OS launcher command.
 //
 // Usage:
-//   node scripts/enable-mcp.mjs            # writes ~/.dsh/patent-mcp.cordis.yml
-//   node scripts/enable-mcp.mjs --out PATH # write to another path
-//   node scripts/enable-mcp.mjs --print    # print the rendered overlay only
+//   node scripts/enable-mcp.mjs                # writes $DSH_HOME/patent-mcp.cordis.yml
+//   node scripts/enable-mcp.mjs --profile web  # writes $DSH_HOME/profiles/web/patent-mcp.cordis.yml
+//   node scripts/enable-mcp.mjs --out PATH     # write to another path
+//   node scripts/enable-mcp.mjs --print        # print the rendered overlay only
+// Honors $DSH_HOME for custom DSH homes; falls back to ~/.dsh.
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -33,7 +35,13 @@ async function main() {
   const args = process.argv.slice(2);
   const printOnly = args.includes('--print');
   const outIndex = args.indexOf('--out');
-  const outPath = outIndex >= 0 ? resolve(args[outIndex + 1]) : join(homedir(), '.dsh', 'patent-mcp.cordis.yml');
+  const profileIndex = args.indexOf('--profile');
+  const profile = profileIndex >= 0 ? args[profileIndex + 1] : undefined;
+  const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh');
+  const defaultOut = profile
+    ? join(dshHome, 'profiles', profile, 'patent-mcp.cordis.yml')
+    : join(dshHome, 'patent-mcp.cordis.yml');
+  const outPath = outIndex >= 0 ? resolve(args[outIndex + 1]) : defaultOut;
 
   const template = await readFile(join(packageRoot, 'mcp', 'patent-mcp.cordis.yml'), 'utf8');
   const text = template.replace('__PLUGIN_ROOT__', launcherCommand());
@@ -49,6 +57,9 @@ async function main() {
   await writeFile(outPath, text, 'utf8');
   console.log('overlay written: ' + outPath);
   console.log('mcp command:     ' + launcherCommand());
+  if (profile) {
+    console.log('target profile:  ' + profile + ' (DSH_HOME=' + dshHome + ')');
+  }
   if (!binaryReady) {
     console.warn('NOTE: no prebuilt MCP binary found; run "npm run mcp:build" (needs Go >= 1.25)');
   }
@@ -56,8 +67,10 @@ async function main() {
   console.log('Start DSH with the overlay:');
   console.log('  dsh web --patch "' + outPath + '"');
   console.log('To persist for every run, merge the "- id: patent-mcp" row into');
-  console.log('  $DSH_HOME/cordis.patch.yml  (all profiles)  or');
-  console.log('  $DSH_HOME/profiles/<name>/cordis.patch.yml  (one profile),');
+  console.log('  ' + dshHome + '/cordis.patch.yml  (all profiles)' + (profile ? '  or' : ';'));
+  if (profile) {
+    console.log('  ' + dshHome + '/profiles/' + profile + '/cordis.patch.yml  (this profile),');
+  }
   console.log('keeping any rows already present in that file.');
   console.log('After startup verify the tools appear: search_cn_patents, get_patent_detail');
 }

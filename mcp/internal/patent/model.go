@@ -3,16 +3,19 @@ package patent
 // Result is a normalized candidate record. Search output is evidence for review,
 // not a legal opinion or a novelty determination.
 type Result struct {
-	PublicationNumber string   `json:"publication_number"`
-	Title             string   `json:"title"`
-	Abstract          string   `json:"abstract,omitempty"`
-	Applicant         string   `json:"applicant,omitempty"`
-	Inventors         []string `json:"inventors,omitempty"`
-	FilingDate        string   `json:"filing_date,omitempty"`
-	PublicationDate   string   `json:"publication_date,omitempty"`
-	PriorityDate      string   `json:"priority_date,omitempty"`
-	PDFURL            string   `json:"pdf_url,omitempty"`
-	PatentURL         string   `json:"patent_url"`
+	PublicationNumber string `json:"publication_number"`
+	Title             string `json:"title"`
+	// Snippet is the upstream SEARCH-RESULT fragment (query-highlighted), NOT
+	// the patent's full abstract. Use get_patent_detail for the real abstract
+	// before quoting it in any report.
+	Snippet         string   `json:"snippet,omitempty"`
+	Applicant       string   `json:"applicant,omitempty"`
+	Inventors       []string `json:"inventors,omitempty"`
+	FilingDate      string   `json:"filing_date,omitempty"`
+	PublicationDate string   `json:"publication_date,omitempty"`
+	PriorityDate    string   `json:"priority_date,omitempty"`
+	PDFURL          string   `json:"pdf_url,omitempty"`
+	PatentURL       string   `json:"patent_url"`
 }
 
 // SearchResponse is the MCP-facing result envelope. Blocked/ParseOK exist so a

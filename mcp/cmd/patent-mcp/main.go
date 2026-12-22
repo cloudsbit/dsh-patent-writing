@@ -18,23 +18,25 @@ func main() {
 	mcpServer := server.NewMCPServer("go-patent-mcp", "0.3.0")
 	tool := mcp.NewTool("search_cn_patents",
 		mcp.WithDescription("Search Chinese patent publications through the Google Patents web index (JSON endpoint). Returns candidate records for prior-art review; zero hits can also mean blocked access or the 18-month publication blind spot, so check blocked/parse_ok in the response. Not a legal novelty conclusion."),
-		mcp.WithString("query", mcp.Description("Structured mode (default): technical keywords, escaped into an exact phrase. Raw mode (raw_expression=true): a complete Google Patents expression, passed through as-is — syntax errors are then the caller's responsibility")),
+		mcp.WithString("query", mcp.Description("Structured mode (default): technical keywords matched per term_mode (phrase = exact phrase, terms = whitespace-split quoted terms AND-joined — use terms for prior-art recall). Raw mode (raw_expression=true): a complete Google Patents expression, passed through as-is; date params still apply and field params are rejected")),
 		mcp.WithString("title", mcp.Description("Title keywords; mapped to the (ti) field operator")),
 		mcp.WithString("abstract", mcp.Description("Abstract keywords; mapped to the (ab) field operator")),
 		mcp.WithString("claims", mcp.Description("Claim keywords; mapped to the (clm) field operator")),
 		mcp.WithString("applicant", mcp.Description("Applicant/assignee name; mapped to the (pa) field operator, e.g. competitor monitoring")),
-		mcp.WithNumber("limit", mcp.Description("Maximum records to return (1-50; default 10)")),
-		mcp.WithNumber("page", mcp.Description("1-based result page (default 1); total_results/total_pages in the response tell whether more pages exist")),
+		mcp.WithNumber("limit", mcp.Description("Maximum records to return (default 10)"), mcp.Min(1), mcp.Max(50), mcp.DefaultNumber(10)),
+		mcp.WithNumber("page", mcp.Description("1-based result page; total_results/total_pages in the response tell whether more pages exist"), mcp.Min(1), mcp.Max(100), mcp.DefaultNumber(1)),
 		mcp.WithString("date_from", mcp.Description("Optional lower bound YYYY-MM-DD")),
 		mcp.WithString("date_to", mcp.Description("Optional upper bound YYYY-MM-DD; the day itself is included by the upstream date operators — pass the next day for an exclusive bound")),
-		mcp.WithString("date_field", mcp.Description("Which date the bounds apply to: filing (default), publication or priority. Note: filings younger than 18 months may not be published yet; zero hits is not proof of absence")),
-		mcp.WithString("sort_by", mcp.Description("Optional sort: relevance or newest")),
-		mcp.WithBoolean("raw_expression", mcp.Description("Advanced mode: treat query as a complete Google Patents expression without escaping (default false = structured mode; query and field params are quoted as exact phrases)")),
+		mcp.WithString("date_field", mcp.Description("Which date the bounds apply to. Note: filings younger than 18 months may not be published yet; zero hits is not proof of absence"), mcp.Enum("filing", "publication", "priority"), mcp.DefaultString("filing")),
+		mcp.WithString("sort_by", mcp.Description("Optional sort"), mcp.Enum("relevance", "newest")),
+		mcp.WithString("term_mode", mcp.Description("How structured-mode values match: phrase = quoted exact phrase (precision); terms = whitespace-split quoted terms AND-joined (use for prior-art recall)"), mcp.Enum("phrase", "terms"), mcp.DefaultString("phrase")),
+		mcp.WithBoolean("raw_expression", mcp.Description("Advanced mode: treat query as a complete Google Patents expression without escaping; date params still apply; field params are rejected")),
 	)
 	mcpServer.AddTool(tool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := request.GetArguments()
 		str := func(name string) string { s, _ := args[name].(string); return s }
 		query, title, abstract, claims, applicant := str("query"), str("title"), str("abstract"), str("claims"), str("applicant")
+		termMode := str("term_mode")
 		rawExpression := false
 		if b, ok := args["raw_expression"].(bool); ok {
 			rawExpression = b
@@ -78,7 +80,7 @@ func main() {
 		result, err := client.Search(ctx, patent.SearchOptions{
 			Query: query, Title: title, Abstract: abstract, Claims: claims, Applicant: applicant,
 			Limit: limit, Page: page, DateFrom: dateFrom, DateTo: dateTo, DateField: dateField, SortBy: sortBy,
-			RawExpression: rawExpression,
+			TermMode: termMode, RawExpression: rawExpression,
 		})
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil

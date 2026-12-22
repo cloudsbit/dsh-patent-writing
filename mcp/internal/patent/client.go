@@ -32,13 +32,17 @@ type SearchOptions struct {
 	// RawExpression (raw_expression mode): Query is a complete Google Patents
 	// expression passed through untouched apart from the country filter.
 	// Default (structured mode) escapes field values into exact phrases.
+	// TermMode controls how structured-mode values match:
+	//   phrase (default): quoted exact phrase — highest precision
+	//   terms: whitespace-split quoted terms joined by AND — recall-oriented
+	TermMode      string
 	RawExpression bool
 }
 
-// escapeTerm turns a structured-mode value into a quoted exact phrase so
+// quoteTerm escapes and wraps one term into a quoted exact phrase so
 // parentheses, quotes and boolean operators typed by a user cannot break the
 // expression grammar.
-func escapeTerm(v string) string {
+func quoteTerm(v string) string {
 	cleaned := strings.Join(strings.Fields(strings.TrimSpace(v)), " ")
 	if cleaned == "" {
 		return ""
@@ -46,6 +50,25 @@ func escapeTerm(v string) string {
 	cleaned = strings.ReplaceAll(cleaned, "\\", "\\\\")
 	cleaned = strings.ReplaceAll(cleaned, "\"", "\\\"")
 	return "\"" + cleaned + "\""
+}
+
+// structuredTerms renders one structured-mode value according to the term
+// mode: phrase (default) = one quoted exact phrase (precision); terms =
+// whitespace-split quoted terms joined by AND (recall-oriented; the Skill
+// composes separate queries for synonym groups rather than OR-ing all).
+func structuredTerms(mode, val string) string {
+	cleaned := strings.Join(strings.Fields(strings.TrimSpace(val)), " ")
+	if cleaned == "" {
+		return ""
+	}
+	if mode == "terms" {
+		quoted := make([]string, 0, 4)
+		for _, t := range strings.Fields(cleaned) {
+			quoted = append(quoted, quoteTerm(t))
+		}
+		return strings.Join(quoted, " AND ")
+	}
+	return quoteTerm(cleaned)
 }
 
 // fetchError carries the classification that decides retry behavior and the
@@ -85,11 +108,40 @@ func (o SearchOptions) buildExpr() (string, error) {
 		if q == "" {
 			return "", fmt.Errorf("raw_expression mode requires a query expression")
 		}
-		return q + " AND country:CN", nil
+		var fieldParams []string
+		for name, val := range map[string]string{"title": o.Title, "abstract": o.Abstract, "claims": o.Claims, "applicant": o.Applicant} {
+			if strings.TrimSpace(val) != "" {
+				fieldParams = append(fieldParams, name)
+			}
+		}
+		if len(fieldParams) > 0 {
+			return "", fmt.Errorf("raw_expression mode rejects field params (%s); write field operators into the query expression", strings.Join(fieldParams, ", "))
+		}
+		// Date bounds still apply in raw mode; assemble and return here.
+		parts := []string{q, "country:CN"}
+		field := o.DateField
+		if field == "" {
+			field = "filing"
+		}
+		compact := func(d string) string { return strings.ReplaceAll(d, "-", "") }
+		if o.DateFrom != "" {
+			parts = append(parts, "after:"+field+":"+compact(o.DateFrom))
+		}
+		if o.DateTo != "" {
+			parts = append(parts, "before:"+field+":"+compact(o.DateTo))
+		}
+		return strings.Join(parts, " AND "), nil
+	}
+	mode := o.TermMode
+	if mode == "" {
+		mode = "phrase"
+	}
+	if mode != "phrase" && mode != "terms" {
+		return "", fmt.Errorf("term_mode must be phrase or terms")
 	}
 	var parts []string
 	add := func(op, val string) {
-		if v := escapeTerm(val); v != "" {
+		if v := structuredTerms(mode, val); v != "" {
 			parts = append(parts, "("+op+")"+v)
 		}
 	}
@@ -97,7 +149,7 @@ func (o SearchOptions) buildExpr() (string, error) {
 	add("ab", o.Abstract)
 	add("clm", o.Claims)
 	add("pa", o.Applicant)
-	if q := escapeTerm(o.Query); q != "" {
+	if q := structuredTerms(mode, o.Query); q != "" {
 		parts = append(parts, q)
 	}
 	if len(parts) == 0 {

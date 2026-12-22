@@ -82,7 +82,7 @@ func parseXHRLimited(body []byte, limit int) (results []Result, totalResults, to
 			res := Result{
 				PublicationNumber: p.PublicationNumber,
 				Title:             firstRawString(p.Title),
-				Abstract:          cleanText(p.Snippet),
+				Snippet:           cleanText(p.Snippet),
 				Applicant:         cleanText(firstRawString(p.Assignee)),
 				FilingDate:        normalizeDate(p.FilingDate),
 				PublicationDate:   normalizeDate(p.PublicationDate),

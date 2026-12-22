@@ -73,8 +73,8 @@ func TestParseXHRLimitedExtractsPatent(t *testing.T) {
 	if r.Title != "一种测试技术" {
 		t.Fatalf("unexpected title: %s", r.Title)
 	}
-	if r.Abstract != "技术摘要 示例" {
-		t.Fatalf("unexpected abstract: %q", r.Abstract)
+	if r.Snippet != "技术摘要 示例" {
+		t.Fatalf("unexpected snippet: %q", r.Snippet)
 	}
 	if r.Applicant != "测试公司" {
 		t.Fatalf("unexpected applicant: %s", r.Applicant)
@@ -245,6 +245,33 @@ func TestSearchURLRawExpressionMode(t *testing.T) {
 	}
 	if !strings.Contains(url, "expr=%28ti%29") {
 		t.Fatalf("raw expr url: %s", url)
+	}
+	// Terms mode: whitespace-split quoted terms joined by AND (recall-oriented).
+	_, expr3, err := c.SearchURL(SearchOptions{Query: "增量备份 数据去重", TermMode: "terms"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr3 != "\"增量备份\" AND \"数据去重\" AND country:CN" {
+		t.Fatalf("terms mode wrong: %s", expr3)
+	}
+	// term_mode validation.
+	if _, _, err := c.SearchURL(SearchOptions{Query: "x", TermMode: "bogus"}); err == nil {
+		t.Fatal("bogus term_mode must error")
+	}
+	// Raw mode: dates must still apply.
+	_, expr4, err := c.SearchURL(SearchOptions{
+		Query: "(ti)backup", RawExpression: true,
+		DateFrom: "2020-01-01", DateTo: "2024-12-31", DateField: "publication",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr4 != "(ti)backup AND country:CN AND after:publication:20200101 AND before:publication:20241231" {
+		t.Fatalf("raw mode dropped dates: %s", expr4)
+	}
+	// Raw mode: field params are rejected.
+	if _, _, err := c.SearchURL(SearchOptions{Query: "(ti)x", RawExpression: true, Title: "y"}); err == nil {
+		t.Fatal("raw mode must reject field params")
 	}
 	// Escaping test: hostile structured input must be quoted and internal quotes escaped.
 	_, expr2, err := c.SearchURL(SearchOptions{Title: "a\"b OR (c)"})

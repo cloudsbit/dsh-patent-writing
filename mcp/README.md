@@ -15,7 +15,8 @@
 
 ### search_cn_patents
 
-- `query` (optional string): structured 模式（默认）下为技术关键词，自动转义为精确短语；`raw_expression=true` 时为完整 Google Patents 表达式，原样透传（语法错误由调用方负责）
+- `query` (optional string): structured 模式（默认）下为技术关键词，按 `term_mode` 匹配；`raw_expression=true` 时为完整 Google Patents 表达式，原样透传（语法错误由调用方负责），**日期参数仍然生效，字段参数会被拒绝**
+- `term_mode` (optional string): `phrase`（默认，精确短语，高精度）/ `terms`（按空白拆词、各自加引号后 AND 连接，**查新主流程推荐，召回更好**；同义词请由 Skill 生成多组独立检索式，不要靠 OR 堆一个查询）
 - `raw_expression` (optional bool): 高级模式开关；structured 模式负责转义、引号与逻辑组合
 - `title` / `abstract` / `claims` (optional string): 分别映射为 `(ti)`/`(ab)`/`(clm)` 字段操作符
 - `applicant` (optional string): 申请人/受让人，映射 `(pa)`，可用于竞对监控（如 `pa:申请人名 + 公开日区间`）
@@ -25,7 +26,7 @@
 - `date_field` (optional string): 日期口径 `filing`(默认) / `publication` / `priority`。注意按申请日过滤会把 18 个月内未公开的申请排除，评估盲区时请改用公开日或放宽
 - `sort_by` (optional string): `relevance` 或 `newest`
 
-返回 JSON 包含 `query`, `expr`(实际执行的完整表达式), `search_url`, `source`, `retrieved_at`, `page`, `total_results`, `total_pages`, `count`, `results`, `parse_ok`, `blocked`, `blocked_reason`, `notice`。结果字段包括公开号、标题、摘要(snippet)、申请人、发明人、申请日、公开日、优先权日、PDF 与详情 URL。
+返回 JSON 包含 `query`, `expr`(实际执行的完整表达式), `search_url`, `source`, `retrieved_at`, `page`, `total_results`, `total_pages`, `count`, `results`, `parse_ok`, `parse_warnings`, `blocked`, `blocked_reason`, `notice`。结果字段包括公开号、标题、**snippet（检索片段，非完整专利摘要；引用前用 get_patent_detail 取全文）**、申请人、发明人、申请日、公开日、优先权日、PDF 与详情 URL。
 
 ## 可靠性语义
 
@@ -56,7 +57,7 @@ Server uses MCP stdio transport. Configure DSH as a stdio MCP subprocess, comman
    - **postinstall 下载**：按 `process.platform`/`process.arch` 从发布 URL 下载对应二进制并校验 SHA256SUMS——包体小，但要求安装时能出网；
    - **源码构建**：仅分发 `mcp/` Go 源码，安装时 `make binaries`——要求用户装有 Go ≥1.25。
 
-## DSH MCP config example（三平台同一写法，指向启动器）
+## DSH MCP config example（三平台同一写法，指向启动器；`enable-mcp.mjs` 支持 `--profile <name>` 且尊重 `$DSH_HOME`）
 
 ```yaml
 mcpServers:
