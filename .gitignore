@@ -155,3 +155,4 @@ epub-poc/cert.pem
 dist-pack/
 .epub-probe/
 .dbg.tmp.sh
+.idea/
