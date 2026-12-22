@@ -215,7 +215,10 @@ func TestSearchURLBuildsExprAndParams(t *testing.T) {
 	}
 	// The inner query is nested inside the outer "url" param, so every
 	// character is percent-encoded twice (e.g. '(' → %2528).
-	for _, want := range []string{"%2528ti%2529%2522%25E5%25A4%2587%25E4%25BB%25BD%2522", "%2528ab%2529%2522%25E9%25A2%2584%25E6%25BC%2594%2522", "%2528pa%2529%2522%25E9%25BC%258E%25E7%2594%25B2%2522", "country%253ACN", "after%253Apublication%253A20200101", "before%253Apublication%253A20241231", "sort%3Dnew", "page%3D2"} {
+	// The query lives in the inner q= param, so its characters are encoded
+	// twice; country/date/sort/page are separate inner params (country:CN and
+	// after: inside q are ignored by Google).
+	for _, want := range []string{"url=q%3D", "%2528ti%2529%2522%25E5%25A4%2587%25E4%25BB%25BD%2522", "%2528ab%2529%2522%25E9%25A2%2584%25E6%25BC%2594%2522", "%2528pa%2529%2522%25E9%25BC%258E%25E7%2594%25B2%2522", "country%3DCN", "after%3Dpublication%253A20200101", "before%3Dpublication%253A20241231", "sort%3Dnew", "page%3D1"} {
 		if !strings.Contains(url, want) {
 			t.Fatalf("url missing %s: %s", want, url)
 		}
@@ -245,7 +248,7 @@ func TestSearchURLRawExpressionMode(t *testing.T) {
 	if expr != wantExpr {
 		t.Fatalf("raw expr mangled: %s", expr)
 	}
-	if !strings.Contains(url, "url=expr%3D%2528ti%2529") {
+	if !strings.Contains(url, "url=q%3D%2528ti%2529") {
 		t.Fatalf("raw expr url: %s", url)
 	}
 	// Terms mode: whitespace-split quoted terms joined by AND (recall-oriented).

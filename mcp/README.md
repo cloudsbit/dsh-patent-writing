@@ -46,7 +46,7 @@ Google Patents 对短时间高频请求会按出口 IP 返回 503/429 甚至临�
 
 对调用方（Skill/prompt）的影响：遇到 `blocked: true` 且 `blocked_reason` 含 "circuit breaker open" 时，**不要立即重试**——等待熔断暂停结束后再发起；同样的查询在 24h 内重复发起会直接命中缓存，不计入限流配额。修改以上阈值请调整 `guard.go` 顶部常量。
 
-另外注意：Google `/xhr/query` 端点要求嵌套参数形式 `?url=<双层百分号编码的 expr=...>`（v0.6.3 及之前的顶层 `?expr=` 会 400）。
+另外注意：Google `/xhr/query` 端点把整个检索状态放在 `url` 参数里：`?url=q%3D<编码后的 q 表达式>%26country%3DCN%26after%3Dpublication%3A20200101...`。`q=` 承载字段表达式，country/after/before/sort/page/num 是独立的内部参数；顶层 `expr=` 或把 `country:CN`/`after:` 写进 `q` 都会被 Google 忽略（v0.6.3 顶层 `?expr=` 直接 400，v0.7.0 的 `expr=` 嵌套写法返回 200 但结果未过滤——v0.9.0 修正为 `q=` 格式）。非 ASCII 字符在 url 参数里是双重百分号编码（如 备份 → `%25E5%25A4%2587%25E4%25BB%25BD`），`page` 为 0 起始（page=1 是第二页）。
 
 ## 结构化错误与诊断（v0.8.0）
 
@@ -55,6 +55,18 @@ v0.8.0 把"上游不可用"从一段文字升级为机器可读契约，防止 A
 - **结构化错误**：`search_cn_patents` / `get_patent_detail` 在 blocked 时额外返回 `error` 对象 `{code, message, provider, retryable, retry_after_secs}`。错误码：`GOOGLE_PATENTS_TEMPORARILY_UNAVAILABLE`（503/408 或熔断中）、`GOOGLE_PATENTS_RATE_LIMITED`（429）、`GOOGLE_PATENTS_FORBIDDEN`（403，不自动重试）、`GOOGLE_PATENTS_CHALLENGE_PAGE`（200 但实为 HTML 挑战页）、`GOOGLE_PATENTS_PARSE_ERROR`、`GOOGLE_PATENTS_TRANSPORT_ERROR`。熔断期间 `retry_after_secs` 直接取熔断剩余秒数。
 - **Agent 防重复调用约束**：两个工具的描述都写明——收到 TEMPORARILY_UNAVAILABLE / RATE_LIMITED 时，在 `retry_after_secs` 内不得再次调用，应告知用户或改用其他数据源。
 - **`diagnose_patent_provider` 工具**：低频探测（结果缓存 5 分钟，不带任何 cookie/凭据，不绕过熔断器），输出代理配置与连通性、`google.com` 与 `patents.google.com` 各自状态、熔断状态，以及 `diagnosis` 判定：`network_or_proxy_failure`（代理/网络不通）、`domain_specific_upstream_failure`（google.com 正常但 patents 域拒绝——即"域名级故障，不能断言整个 IP 被封"）、`breaker_cooldown`（上游已恢复但熔断还在冷却）、`upstream_ok`。
+
+## 多 Provider 架构（v0.9.0）
+
+v0.9.0 起检索不再绑定 Google Patents：`internal/patent/provider.go` 定义 `Provider` 接口（`Name/Search/FetchDetail/Configured/Status`），`router.go` 的 `ProviderRouter` 按优先级串联多个数据源并合并结果，任一 Provider 不可用时自动切换到下一个。
+
+- **Provider 优先级**：EPO OPS（官方机器可读 API，主）→ Google Patents（网页索引，辅助）。
+- **启用 EPO OPS**：设置环境变量 `EPO_OPS_CONSUMER_KEY` / `EPO_OPS_CONSUMER_SECRET`（在 developers.epo.org 免费注册后获得）。未配置时该 Provider 状态为 `provider_not_configured`，路由器自动跳过。
+- **EPO 检索语法**：structured 模式的字段词映射到 EPO CQL：`ti=`、`ab=`、`cl=`、`pa=`，多词用空格连接；terms 模式按词分别加引号（`ti="增量备份"`）。返回项按公开号解析国别/种类代码/日期/标题/摘要/申请人/发明人，并映射为与 Google 相同的结果结构。
+- **结果合并**：多个 Provider 都返回结果时按公开号去重合并，`sources` 字段记录各 Provider 的命中数；结果中带 `provider` 字段标明来源。
+- **失败转移**：某 Provider 返回 blocked/错误时自动尝试下一个；全部失败时返回 `error.code = "PATENT_PROVIDERS_UNAVAILABLE"` 并列出各 Provider 的失败原因。参数校验类错误不会触发转移。
+- **诊断**：`diagnose_patent_provider` 输出 `provider: "router"`，包含 `active_provider`、各 Provider 的状态（`provider_statuses`）和路由器级 `diagnosis`（全部正常 → `upstream_ok`；全部不可用 → `all_providers_unavailable`；部分可用 → `degraded`）。
+- **注意**：EPO OPS 的中国专利全文/摘要覆盖以官方索引为准，检索结果用于查新候选，正式引用前仍需在 CNIPA 官方库复核原文。
 
 ## Build / run
 

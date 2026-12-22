@@ -97,15 +97,16 @@ func NewClient(timeout time.Duration) *Client {
 	}
 	return &Client{
 		httpClient: &http.Client{Timeout: timeout},
-		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.8.0",
+		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/" + Version,
 		maxRetries: 3,
 		guard:      newGuard(),
 	}
 }
 
-// buildExpr turns the fielded options into one Google Patents expression and
-// also returns it so the response can be audited against what was searched.
-func (o SearchOptions) buildExpr() (string, error) {
+// buildQExpr returns the q= value: fielded terms in structured mode, or the
+// caller's raw expression. Country and date filters are carried as separate
+// URL params because Google ignores country:CN / after: inside q.
+func (o SearchOptions) buildQExpr() (string, error) {
 	if o.RawExpression {
 		q := strings.TrimSpace(o.Query)
 		if q == "" {
@@ -120,20 +121,7 @@ func (o SearchOptions) buildExpr() (string, error) {
 		if len(fieldParams) > 0 {
 			return "", fmt.Errorf("raw_expression mode rejects field params (%s); write field operators into the query expression", strings.Join(fieldParams, ", "))
 		}
-		// Date bounds still apply in raw mode; assemble and return here.
-		parts := []string{q, "country:CN"}
-		field := o.DateField
-		if field == "" {
-			field = "filing"
-		}
-		compact := func(d string) string { return strings.ReplaceAll(d, "-", "") }
-		if o.DateFrom != "" {
-			parts = append(parts, "after:"+field+":"+compact(o.DateFrom))
-		}
-		if o.DateTo != "" {
-			parts = append(parts, "before:"+field+":"+compact(o.DateTo))
-		}
-		return strings.Join(parts, " AND "), nil
+		return q, nil
 	}
 	mode := o.TermMode
 	if mode == "" {
@@ -158,7 +146,16 @@ func (o SearchOptions) buildExpr() (string, error) {
 	if len(parts) == 0 {
 		return "", fmt.Errorf("at least one of query, title, abstract, claims or applicant must be set")
 	}
-	parts = append(parts, "country:CN")
+	return strings.Join(parts, " AND "), nil
+}
+
+// buildExpr returns the human-readable audit expression: the q expression plus
+// the effective filters, so a caller can audit what was actually searched.
+func (o SearchOptions) buildExpr() (string, error) {
+	q, err := o.buildQExpr()
+	if err != nil {
+		return "", err
+	}
 	field := o.DateField
 	if field == "" {
 		field = "filing"
@@ -169,6 +166,7 @@ func (o SearchOptions) buildExpr() (string, error) {
 		return "", fmt.Errorf("date_field must be filing, publication or priority")
 	}
 	compact := func(d string) string { return strings.ReplaceAll(d, "-", "") }
+	parts := []string{q, "country:CN"}
 	// Google Patents date operators are inclusive of the given day
 	// (after:D = on/after D, before:D = on/before D per upstream docs);
 	// callers needing an exclusive upper bound should pass date_to + 1 day.
@@ -182,21 +180,42 @@ func (o SearchOptions) buildExpr() (string, error) {
 }
 
 func (c *Client) SearchURL(opts SearchOptions) (string, string, error) {
+	qExpr, err := opts.buildQExpr()
+	if err != nil {
+		return "", "", err
+	}
 	expr, err := opts.buildExpr()
 	if err != nil {
 		return "", "", err
 	}
-	// Google Patents /xhr/query nests the real query inside a single "url"
-	// parameter that itself carries percent-encoded sub-params, e.g.
-	//   ?url=expr%3D%2522foo%2522%2BAND%2B%2522bar%2522
-	// So build the inner query string, escape it once, and hand it to the
-	// outer "url" value. Top-level expr/sort/page params return HTTP 400.
-	inner := "expr=" + url.QueryEscape(expr)
+	field := opts.DateField
+	if field == "" {
+		field = "filing"
+	}
+	compact := func(d string) string { return strings.ReplaceAll(d, "-", "") }
+	// Google Patents /xhr/query takes the whole search state in the "url"
+	// parameter: its value is itself a query string whose values are already
+	// percent-encoded, so non-ASCII ends up double-encoded in the outer URL
+	// (e.g. 备份 → %25E5%25A4%2587...). The q= key carries the field
+	// expression; country/date/sort/page/num are separate params — a
+	// top-level expr= or country:CN inside q is ignored by Google.
+	inner := "q=" + url.QueryEscape(qExpr)
+	inner += "&country=CN"
+	if opts.DateFrom != "" {
+		inner += "&after=" + url.QueryEscape(field+":"+compact(opts.DateFrom))
+	}
+	if opts.DateTo != "" {
+		inner += "&before=" + url.QueryEscape(field+":"+compact(opts.DateTo))
+	}
+	if opts.Limit > 0 {
+		inner += "&num=" + strconv.Itoa(opts.Limit)
+	}
 	if opts.SortBy == "newest" {
 		inner += "&sort=new"
 	}
+	// Google Patents pages are 0-based in the URL: page=1 is the second page.
 	if opts.Page > 1 {
-		inner += "&page=" + strconv.Itoa(opts.Page)
+		inner += "&page=" + strconv.Itoa(opts.Page-1)
 	}
 	values := url.Values{}
 	values.Set("url", inner)
@@ -309,7 +328,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 	body, lastErr := c.fetchCached(ctx, searchURL, cacheTTLSearch)
 	if lastErr != nil {
 		return SearchResponse{
-			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
+			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(), Provider: "google_patents",
 			RetrievedAt: nowUTC(), Page: page, Count: 0, ParseOK: false, Blocked: true,
 			BlockedReason: lastErr.Error(), Error: c.structuredError(lastErr), Notice: defaultNotice,
 		}, nil
@@ -317,7 +336,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 
 	if blocked, reason := sniffBlocked(body); blocked {
 		return SearchResponse{
-			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
+			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(), Provider: "google_patents",
 			RetrievedAt: nowUTC(), Page: page, Count: 0, ParseOK: false, Blocked: true,
 			BlockedReason: reason, Error: challengeError(), Notice: defaultNotice,
 		}, nil
@@ -325,7 +344,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 
 	results, totalResults, totalPages, parseOK, parseWarnings, parseErr := parseXHRLimited(body, limit)
 	resp := SearchResponse{
-		Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
+		Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(), Provider: "google_patents",
 		RetrievedAt: nowUTC(), Page: page, PerPage: limit,
 		TotalResults: totalResults, TotalPages: totalPages,
 		Count: len(results), Results: results, ParseOK: parseOK,
@@ -356,17 +375,18 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 
 	body, lastErr := c.fetchCached(ctx, detailURL, cacheTTLDetail)
 	if lastErr != nil {
-		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(),
+		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(), Provider: "google_patents",
 			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: lastErr.Error(),
 			Error: c.structuredError(lastErr), Notice: detailNotice}, nil
 	}
 	if blocked, reason := sniffBlocked(body); blocked {
-		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(),
+		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(), Provider: "google_patents",
 			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: reason,
 			Error: challengeError(), Notice: detailNotice}, nil
 	}
 	resp, parseErr := ParseDetailPage(body, pub, claimsLimit)
 	resp.Source = sourceLabel()
+	resp.Provider = "google_patents"
 	resp.RetrievedAt = nowUTC()
 	if len(resp.ParseWarnings) > 0 {
 		fmt.Fprintf(os.Stderr, "WARN detail parse warnings for %s: %s\n", pub, strings.Join(resp.ParseWarnings, "; "))
@@ -443,42 +463,63 @@ func parseRetryAfter(value string) time.Duration {
 
 func sourceLabel() string { return "Google Patents (web index; not an official CNIPA API)" }
 
+// Name identifies this provider in router output and diagnostics.
+func (c *Client) Name() string { return "google_patents" }
+
+// Configured reports whether the provider can serve requests (Google needs no
+// credentials; it may still be blocked by the upstream).
+func (c *Client) Configured() bool { return true }
+
 func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // structuredError maps a transport/HTTP failure (or an open circuit breaker)
 // into the agent-facing MCPError contract. Breaker state contributes the
-// retry_after_secs so the agent can honor the pause without probing.
-func (c *Client) structuredError(err error) *MCPError {
-	open, secs, reason := c.guard.breakerState()
+// retry_after_secs so the agent can honor the pause without probing. Shared by
+// every provider; defaultCode is used when the error carries no code.
+func structuredError(g *guard, provider, unavailableCode, transportCode string, err error) *MCPError {
+	open, secs, reason := g.breakerState()
 	if fe, ok := err.(*fetchError); ok {
 		retryable := fe.retryable
 		retryAfter := 0
 		if fe.retryAfter > 0 {
 			retryAfter = int(fe.retryAfter.Seconds()) + 1
 		}
-		if open && retryAfter < secs {
+		if open && retryable && retryAfter < secs {
 			retryAfter = secs
 		}
 		code := fe.code
 		if code == "" {
-			code = CodeTempUnavailable
+			if retryable {
+				code = unavailableCode
+			} else {
+				code = transportCode
+			}
+		}
+		msg := fe.msg
+		if open && retryable && reason != "" && !strings.Contains(msg, "circuit breaker") {
+			msg = msg + "; " + reason
 		}
 		return &MCPError{
-			Code: code, Message: fe.msg, Provider: "google_patents",
+			Code: code, Message: msg, Provider: provider,
 			Retryable: retryable, RetryAfterSecs: retryAfter,
 		}
 	}
 	// Non-fetchError while the breaker is open (fast-fail from guard.wait).
 	if open {
 		return &MCPError{
-			Code: CodeTempUnavailable, Message: reason, Provider: "google_patents",
+			Code: unavailableCode, Message: reason, Provider: provider,
 			Retryable: true, RetryAfterSecs: secs,
 		}
 	}
 	return &MCPError{
-		Code: CodeTransportError, Message: err.Error(), Provider: "google_patents",
+		Code: transportCode, Message: err.Error(), Provider: provider,
 		Retryable: true,
 	}
+}
+
+// structuredError maps this Google client's failures into the MCPError contract.
+func (c *Client) structuredError(err error) *MCPError {
+	return structuredError(c.guard, "google_patents", CodeTempUnavailable, CodeTransportError, err)
 }
 
 // challengeError builds the structured error for an HTTP-200 body that is

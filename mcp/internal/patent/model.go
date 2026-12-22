@@ -38,7 +38,31 @@ const (
 	CodeChallenge       = "GOOGLE_PATENTS_CHALLENGE_PAGE"          // 200 with HTML challenge/consent page
 	CodeTransportError  = "GOOGLE_PATENTS_TRANSPORT_ERROR"         // proxy/network unreachable or timeout
 	CodeParseError      = "GOOGLE_PATENTS_PARSE_ERROR"             // payload unreadable / schema drift
+
+	// EPO OPS provider error codes
+	CodeEPOUnavailable  = "EPO_OPS_TEMPORARILY_UNAVAILABLE" // 5xx/408 or circuit breaker open
+	CodeEPORateLimited  = "EPO_OPS_RATE_LIMITED"            // 429
+	CodeEPOForbidden    = "EPO_OPS_FORBIDDEN"               // 403: quota/access, do not auto-retry
+	CodeEPOAuthFailed   = "EPO_OPS_AUTH_FAILED"             // 401: bad credentials or expired token
+	CodeEPOTransport    = "EPO_OPS_TRANSPORT_ERROR"         // proxy/network unreachable or timeout
+	CodeEPOParse        = "EPO_OPS_PARSE_ERROR"             // payload unreadable / schema drift
+	CodeEPOBadRequest   = "EPO_OPS_BAD_REQUEST"             // 400: CQL syntax rejected
+	CodeEPONotFound     = "EPO_OPS_NOT_FOUND"               // 404: publication not in OPS
+	CodeEPONotConfigured = "EPO_OPS_NOT_CONFIGURED"         // credentials absent
+
+	// Router-level code when every configured provider failed
+	CodeAllProvidersUnavailable = "PATENT_PROVIDERS_UNAVAILABLE"
 )
+
+// ProviderFailure records one provider's failure inside a router-aggregated
+// response so the agent can see which sources were tried and why they failed.
+type ProviderFailure struct {
+	Provider       string `json:"provider"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	Retryable      bool   `json:"retryable"`
+	RetryAfterSecs int    `json:"retry_after_secs,omitempty"`
+}
 
 // SearchResponse is the MCP-facing result envelope. Blocked/ParseOK exist so a
 // caller can distinguish "no hits" from "the upstream page could not be read";
@@ -57,8 +81,10 @@ type SearchResponse struct {
 	Results       []Result `json:"results"`
 	ParseOK       bool     `json:"parse_ok"`
 	Error         *MCPError `json:"error,omitempty"`
-	Blocked       bool      `json:"blocked"`
-	BlockedReason string    `json:"blocked_reason,omitempty"`
+	Provider       string            `json:"provider,omitempty"`
+	ProviderErrors []ProviderFailure `json:"provider_errors,omitempty"`
+	Blocked        bool              `json:"blocked"`
+	BlockedReason  string            `json:"blocked_reason,omitempty"`
 	// ParseWarnings lists structural oddities (schema drift, entries missing
 	// publication numbers) that do not block but weaken confidence in a zero
 	// or partial result. The Skill must surface them next to any "no hits" claim.
@@ -119,6 +145,8 @@ type DetailResponse struct {
 	RetrievedAt           string              `json:"retrieved_at"`
 	ParseOK               bool                `json:"parse_ok"`
 	ParseWarnings         []string            `json:"parse_warnings,omitempty"`
+	Provider              string              `json:"provider,omitempty"`
+	ProviderErrors        []ProviderFailure   `json:"provider_errors,omitempty"`
 	Error                 *MCPError           `json:"error,omitempty"`
 	Blocked               bool                `json:"blocked"`
 	BlockedReason         string              `json:"blocked_reason,omitempty"`

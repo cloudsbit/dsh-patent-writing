@@ -50,7 +50,7 @@ var (
 	diagExpires time.Time
 )
 
-func (c *Client) Diagnose(ctx context.Context) *Diagnosis {
+func (c *Client) diagnoseGoogle(ctx context.Context) *Diagnosis {
 	diagMu.Lock()
 	defer diagMu.Unlock()
 	if diagCache != nil && time.Now().Before(diagExpires) {
@@ -60,6 +60,24 @@ func (c *Client) Diagnose(ctx context.Context) *Diagnosis {
 	diagCache = d
 	diagExpires = time.Now().Add(diagnoseTTL)
 	return d
+}
+
+// Diagnose implements Provider: it maps the Google-specific diagnosis into the
+// provider-agnostic status used by the router.
+func (c *Client) Diagnose(ctx context.Context) ProviderStatus {
+	d := c.diagnoseGoogle(ctx)
+	available := d.Diagnosis == "upstream_ok" || d.Diagnosis == "breaker_cooldown"
+	return ProviderStatus{
+		Provider:               "google_patents",
+		Configured:             true,
+		Available:              available,
+		CircuitBreaker:         d.CircuitBreaker,
+		RetryAfterSecs:         d.RetryAfterSecs,
+		Diagnosis:              d.Diagnosis,
+		Detail:                 d.Detail,
+		GoogleComStatus:        d.GoogleComStatus,
+		PatentsGoogleComStatus: d.PatentsGoogleComStatus,
+	}
 }
 
 func (c *Client) runDiagnosis(ctx context.Context) *Diagnosis {

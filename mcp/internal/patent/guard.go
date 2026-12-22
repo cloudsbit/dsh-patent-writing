@@ -47,6 +47,7 @@ type flight struct {
 
 type guard struct {
 	mu          sync.Mutex
+	interval    time.Duration      // minimum spacing between upstream requests
 	nextAllowed time.Time          // rate limiter: earliest next request
 	openUntil   time.Time          // circuit breaker: no requests before this
 	openReason  string             // why the circuit is open (surfaced to caller)
@@ -55,10 +56,16 @@ type guard struct {
 	flights     map[string]*flight
 }
 
-func newGuard() *guard {
+func newGuard() *guard { return newGuardInterval(rateInterval) }
+
+func newGuardInterval(interval time.Duration) *guard {
+	if interval <= 0 {
+		interval = rateInterval
+	}
 	return &guard{
-		cache:   make(map[string]cacheEntry),
-		flights: make(map[string]*flight),
+		interval: interval,
+		cache:    make(map[string]cacheEntry),
+		flights:  make(map[string]*flight),
 	}
 }
 
@@ -89,7 +96,7 @@ func (g *guard) wait(ctx context.Context) error {
 			}
 			continue
 		}
-		g.nextAllowed = now.Add(rateInterval)
+		g.nextAllowed = now.Add(g.interval)
 		g.mu.Unlock()
 		return ctx.Err()
 	}
