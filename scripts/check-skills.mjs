@@ -79,6 +79,8 @@ if (disclosure.includes('保密等级') || disclosure.includes('保密范围')) 
 }
 
 const references = [
+  'technology-assessment.md',
+  'interview-and-ready-gate.md',
   'corpus-derived-writing-rules.md',
   'section-language-patterns.md',
   'figure-and-table-patterns.md',

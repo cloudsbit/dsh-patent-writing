@@ -1,0 +1,13 @@
+#!/bin/sh
+# Platform-agnostic launcher for go-patent-mcp: picks the right dist binary for
+# the host OS/arch so the DSH MCP config can keep one command path everywhere.
+# Usage in DSH MCP config: command: <plugin-root>/mcp/launcher/go-patent-mcp
+set -e
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$os" in darwin|linux) ;; *) os=windows ;; esac
+arch=$(uname -m)
+case "$arch" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; esac
+bin="$dir/../dist/go-patent-mcp-$os-$arch"
+[ -x "$bin" ] || { echo "go-patent-mcp binary missing for $os/$arch; run 'make binaries' in mcp/" >&2; exit 1; }
+exec "$bin" "$@"

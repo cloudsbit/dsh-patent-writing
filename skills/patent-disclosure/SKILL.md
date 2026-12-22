@@ -1,6 +1,6 @@
 ---
 name: patent-disclosure
-description: 为专业专利代理师编写或审查发明专利技术交底书，采用由三份人工校准交底书提炼的九段式结构、段落写法、附图与表格规范，强制检查术语、可实现性、算法数据流程、实施例、图文和效果边界；不生成权利要求或正式申请文件。
+description: 为专业专利代理师编写或审查发明专利技术交底书。工作流分两道前置阶段——第一阶段技术方案评估（中国专利查新、现有技术逐项对比、技术问题与效果对齐、三档建议或暂缓）与第二阶段技术访谈（五方对齐逐轮提问、ready 门禁未确认前不成稿）；随后采用由三份人工校准交底书提炼的九段式结构、段落写法、附图与表格规范，强制检查术语、可实现性、算法数据流程、实施例、图文和效果边界；不生成权利要求或正式申请文件。
 ---
 
 # 发明专利技术交底书
@@ -27,6 +27,8 @@ description: 为专业专利代理师编写或审查发明专利技术交底书�
 - [三份人工校准样稿提炼的写作规则](references/corpus-derived-writing-rules.md)
 - [分节行文范式](references/section-language-patterns.md)
 - [附图、图注和表格规则](references/figure-and-table-patterns.md)
+- [第一阶段：技术方案评估](references/technology-assessment.md)
+- [第二阶段：技术访谈与 ready 门禁](references/interview-and-ready-gate.md)
 - [现有技术与背景检索](references/research-and-prior-art.md)
 - [技术写作、论证与证据](references/technical-writing-and-evidence.md)
 - [算法与数据模型交底专项检查](references/data-model-disclosure.md)
@@ -188,18 +190,20 @@ description: 为专业专利代理师编写或审查发明专利技术交底书�
 
 ## 工作流程
 
-1. 读取材料并建立内部事实底稿；对外正文只保留已经确认的技术事实和必要实施条件。
-2. 建立技术模型：对象、输入、输出、模块连接、数据流、控制流、参数、状态和异常路径。
-3. 加载 `references/corpus-derived-writing-rules.md`，按硬件测试型、边缘算法型或有状态实时系统型选择二级结构。
-4. 加载 `assets/technical-disclosure-template.md`，建立九段式章节映射，先消除结构冲突。
-5. 按 `references/section-language-patterns.md` 写背景、总体方案、数据流、算法、状态和效果因果句。
-6. 进行现有技术检索；正文只保留已核实背景和明确差异，参考资料写入附录B。
-7. 按第四（二）写总体方案，按第八节写完整端到端实施例、参数、异常和验证，避免重复。
-8. 对算法类方案加载 `references/data-model-disclosure.md`；对硬件类方案补齐接口、信号方向、供电、保护和量程边界。
-9. 按 `references/figure-and-table-patterns.md` 设计附图、图注、图例和允许使用的技术表格。
-10. 执行可实现性、术语、缩写、效果边界和图文一致性审查。
-11. 用 office-docx 生成或修改Word，用 office-render 检查页面、表格、图片、空白页和裁切。
-12. 交付交底书、可编辑附图源和附录后停止，不生成权利要求或正式申请文件。
+0. **第一阶段 技术方案评估**（用户带来新点子或要求判断值不值得写时；按 `references/technology-assessment.md` 执行）：先做事实澄清与客体初筛，再用 MCP 工具 `search_cn_patents`/`get_patent_detail` 完成查新、逐项对比与三步法论证，给出三档建议或暂缓（带边界尾注）。检索通道不可用时如实说明，不编造对比文件。
+1. **第二阶段 技术访谈**（按 `references/interview-and-ready-gate.md` 执行）：围绕五方对齐逐轮提问，信息不足就继续问，不急着生成交底书；ready 门禁（五核心维度齐全 + 缺点/问题/效果条数偏差 ≤ 1 + 复述确认）未通过前不进入撰写。已有完整材料的委托可由用户明确确认跳过访谈，但确认前仍按未就绪边界输出。
+2. 读取材料并建立内部事实底稿；对外正文只保留已经确认的技术事实和必要实施条件。
+3. 建立技术模型：对象、输入、输出、模块连接、数据流、控制流、参数、状态和异常路径。
+4. 加载 `references/corpus-derived-writing-rules.md`，按硬件测试型、边缘算法型或有状态实时系统型选择二级结构。
+5. 加载 `assets/technical-disclosure-template.md`，建立九段式章节映射，先消除结构冲突。
+6. 按 `references/section-language-patterns.md` 写背景、总体方案、数据流、算法、状态和效果因果句。
+7. 按 `references/research-and-prior-art.md` 补充检索；正文只保留已核实背景和明确差异，参考资料写入附录B。
+8. 按第四（二）写总体方案，按第八节写完整端到端实施例、参数、异常和验证，避免重复。
+9. 对算法类方案加载 `references/data-model-disclosure.md`；对硬件类方案补齐接口、信号方向、供电、保护和量程边界。
+10. 按 `references/figure-and-table-patterns.md` 设计附图、图注、图例和允许使用的技术表格。
+11. 执行可实现性、术语、缩写、效果边界和图文一致性审查。
+12. 用 office-docx 生成或修改Word，用 office-render 检查页面、表格、图片、空白页和裁切。
+13. 交付交底书、可编辑附图源和附录后停止，不生成权利要求或正式申请文件。
 
 ## 可实现性门禁
 

@@ -1,0 +1,93 @@
+package patent
+
+// Result is a normalized candidate record. Search output is evidence for review,
+// not a legal opinion or a novelty determination.
+type Result struct {
+	PublicationNumber string   `json:"publication_number"`
+	Title             string   `json:"title"`
+	Abstract          string   `json:"abstract,omitempty"`
+	Applicant         string   `json:"applicant,omitempty"`
+	Inventors         []string `json:"inventors,omitempty"`
+	FilingDate        string   `json:"filing_date,omitempty"`
+	PublicationDate   string   `json:"publication_date,omitempty"`
+	PriorityDate      string   `json:"priority_date,omitempty"`
+	PDFURL            string   `json:"pdf_url,omitempty"`
+	PatentURL         string   `json:"patent_url"`
+}
+
+// SearchResponse is the MCP-facing result envelope. Blocked/ParseOK exist so a
+// caller can distinguish "no hits" from "the upstream page could not be read";
+// an empty result list must never be read as proof that prior art does not exist.
+type SearchResponse struct {
+	Query        string   `json:"query"`
+	Expr         string   `json:"expr,omitempty"`
+	SearchURL    string   `json:"search_url"`
+	Source       string   `json:"source"`
+	RetrievedAt  string   `json:"retrieved_at"`
+	Page         int      `json:"page"`
+	PerPage      int      `json:"per_page,omitempty"`
+	TotalResults int      `json:"total_results,omitempty"`
+	TotalPages   int      `json:"total_pages,omitempty"`
+	Count        int      `json:"count"`
+	Results      []Result `json:"results"`
+	ParseOK      bool     `json:"parse_ok"`
+	Blocked      bool     `json:"blocked"`
+	BlockedReason string  `json:"blocked_reason,omitempty"`
+	Notice       string   `json:"notice"`
+}
+
+// LegalEvent is one entry of the patent's legal-events timeline.
+type LegalEvent struct {
+	Date   string `json:"date,omitempty"`
+	Title  string `json:"title,omitempty"`
+}
+
+// Citation is one backward/similar reference row on the detail page.
+type Citation struct {
+	PublicationNumber string `json:"publication_number"`
+	Title             string `json:"title,omitempty"`
+	Applicant         string `json:"applicant,omitempty"`
+	PublicationDate   string `json:"publication_date,omitempty"`
+	URL               string `json:"url,omitempty"`
+}
+
+// FamilyApplication is one member of the worldwide (simple patent family).
+type FamilyApplication struct {
+	CountryCode     string `json:"country_code"`
+	ApplicationNumber string `json:"application_number"`
+}
+
+// DetailResponse is the MCP-facing envelope for get_patent_detail.
+type DetailResponse struct {
+	PublicationNumber string              `json:"publication_number"`
+	Title             string              `json:"title,omitempty"`
+	Abstract          string              `json:"abstract,omitempty"`
+	Claims            []string            `json:"claims,omitempty"`
+	ClaimsTotal       int                 `json:"claims_total,omitempty"`
+	LegalStatus       string              `json:"legal_status,omitempty"`
+	LegalEvents       []LegalEvent        `json:"legal_events,omitempty"`
+	Applicant         string              `json:"applicant,omitempty"`
+	Inventors         []string            `json:"inventors,omitempty"`
+	FilingDate        string              `json:"filing_date,omitempty"`
+	PublicationDate   string              `json:"publication_date,omitempty"`
+	PriorityDate      string              `json:"priority_date,omitempty"`
+	Classifications   []string            `json:"classifications,omitempty"`
+	BackwardCitations []Citation          `json:"backward_citations,omitempty"`
+	SimilarDocuments  []Citation          `json:"similar_documents,omitempty"`
+	Family            []FamilyApplication `json:"family,omitempty"`
+	DetailURL         string              `json:"detail_url"`
+	PDFURL            string              `json:"pdf_url,omitempty"`
+	Source            string              `json:"source"`
+	RetrievedAt       string              `json:"retrieved_at"`
+	ParseOK           bool                `json:"parse_ok"`
+	Blocked           bool                `json:"blocked"`
+	BlockedReason     string              `json:"blocked_reason,omitempty"`
+	Notice            string              `json:"notice"`
+}
+
+const detailNotice = "详情信息由 Google Patents 详情页尽力解析，字段可能缺失；权利要求以官方文本为准。" +
+	"同族与引用信息用于 FTO/现有技术线索，不构成法律结论。正式引用前请在 CNIPA 官方库复核原文。"
+
+const defaultNotice = "结果仅为查新候选证据；检索覆盖、排序和上游索引可能不完整。" +
+	"申请日在18个月内的申请可能尚未公开，零命中不等于不存在。" +
+	"正式交底前请在 CNIPA 官方公布库(epub.cnipa.gov.cn)复核原文。不构成新颖性/创造性或法律结论。"

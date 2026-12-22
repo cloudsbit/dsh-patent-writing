@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+	"github.com/runstor/go-patent-mcp/internal/patent"
+)
+
+func main() {
+	client := patent.NewClient(45 * time.Second)
+	mcpServer := server.NewMCPServer("go-patent-mcp", "0.3.0")
+	tool := mcp.NewTool("search_cn_patents",
+		mcp.WithDescription("Search Chinese patent publications through the Google Patents web index (JSON endpoint). Returns candidate records for prior-art review; zero hits can also mean blocked access or the 18-month publication blind spot, so check blocked/parse_ok in the response. Not a legal novelty conclusion."),
+		mcp.WithString("query", mcp.Description("Free-form technical keywords or a full Google Patents expression; optional when field params are used")),
+		mcp.WithString("title", mcp.Description("Title keywords; mapped to the (ti) field operator")),
+		mcp.WithString("abstract", mcp.Description("Abstract keywords; mapped to the (ab) field operator")),
+		mcp.WithString("claims", mcp.Description("Claim keywords; mapped to the (clm) field operator")),
+		mcp.WithString("applicant", mcp.Description("Applicant/assignee name; mapped to the (pa) field operator, e.g. competitor monitoring")),
+		mcp.WithNumber("limit", mcp.Description("Maximum records to return (1-50; default 10)")),
+		mcp.WithNumber("page", mcp.Description("1-based result page (default 1); total_results/total_pages in the response tell whether more pages exist")),
+		mcp.WithString("date_from", mcp.Description("Optional lower bound YYYY-MM-DD")),
+		mcp.WithString("date_to", mcp.Description("Optional upper bound YYYY-MM-DD")),
+		mcp.WithString("date_field", mcp.Description("Which date the bounds apply to: filing (default), publication or priority. Note: filings younger than 18 months may not be published yet; zero hits is not proof of absence")),
+		mcp.WithString("sort_by", mcp.Description("Optional sort: relevance or newest")),
+	)
+	mcpServer.AddTool(tool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args := request.GetArguments()
+		str := func(name string) string { s, _ := args[name].(string); return s }
+		query, title, abstract, claims, applicant := str("query"), str("title"), str("abstract"), str("claims"), str("applicant")
+		if query == "" && title == "" && abstract == "" && claims == "" && applicant == "" {
+			return mcp.NewToolResultError("at least one of query, title, abstract, claims or applicant is required"), nil
+		}
+		limit := 10
+		if n, ok := args["limit"].(float64); ok { limit = int(n) }
+		page := 1
+		if n, ok := args["page"].(float64); ok { page = int(n) }
+		dateFrom, dateTo, dateField, sortBy := str("date_from"), str("date_to"), str("date_field"), str("sort_by")
+		if sortBy != "" && sortBy != "relevance" && sortBy != "newest" { return mcp.NewToolResultError("sort_by must be relevance or newest"), nil }
+		if dateField != "" && dateField != "filing" && dateField != "publication" && dateField != "priority" {
+			return mcp.NewToolResultError("date_field must be filing, publication or priority"), nil
+		}
+		if limit < 1 || limit > 50 { return mcp.NewToolResultError("limit must be between 1 and 50"), nil }
+		if page < 1 || page > 100 { return mcp.NewToolResultError("page must be between 1 and 100"), nil }
+		for name, value := range map[string]string{"date_from": dateFrom, "date_to": dateTo} {
+			if value == "" { continue }
+			if _, err := time.Parse("2006-01-02", value); err != nil { return mcp.NewToolResultError(name + " must use YYYY-MM-DD"), nil }
+		}
+		if dateFrom != "" && dateTo != "" && dateFrom > dateTo { return mcp.NewToolResultError("date_from must not be after date_to"), nil }
+
+		result, err := client.Search(ctx, patent.SearchOptions{
+			Query: query, Title: title, Abstract: abstract, Claims: claims, Applicant: applicant,
+			Limit: limit, Page: page, DateFrom: dateFrom, DateTo: dateTo, DateField: dateField, SortBy: sortBy,
+		})
+		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		payload, err := json.MarshalIndent(result, "", "  ")
+		if err != nil { return nil, fmt.Errorf("encode result: %w", err) }
+		if result.Blocked { fmt.Fprintf(os.Stderr, "WARN blocked/parse failure for %q: %s\n", query+title+abstract+claims+applicant, result.BlockedReason) }
+		return mcp.NewToolResultText(string(payload)), nil
+	})
+	detailTool := mcp.NewTool("get_patent_detail",
+		mcp.WithDescription("Fetch one patent's detail page from Google Patents: abstract, claims, legal status/events, applicant, inventors, dates, IPC/CPC codes, backward citations, similar documents and worldwide family. Use it to verify a candidate found by search_cn_patents before citing it in a disclosure. Fields are best-effort; blocked/parse_ok must be checked."),
+		mcp.WithString("publication_number", mcp.Required(), mcp.Description("Patent publication number, e.g. CN123456A, US2024000123A1")),
+		mcp.WithNumber("claims_limit", mcp.Description("Maximum number of claims to return (0 = all; default 20)")),
+	)
+	mcpServer.AddTool(detailTool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args := request.GetArguments()
+		pub, _ := args["publication_number"].(string)
+		claimsLimit := 20
+		if n, ok := args["claims_limit"].(float64); ok { claimsLimit = int(n) }
+		if claimsLimit < 0 || claimsLimit > 100 { return mcp.NewToolResultError("claims_limit must be between 0 and 100"), nil }
+		if err := patent.ValidatePublicationNumber(pub); err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		result, err := client.FetchDetail(ctx, pub, claimsLimit)
+		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		payload, err := json.MarshalIndent(result, "", "  ")
+		if err != nil { return nil, fmt.Errorf("encode result: %w", err) }
+		if result.Blocked { fmt.Fprintf(os.Stderr, "WARN blocked/parse failure for %s: %s\n", result.PublicationNumber, result.BlockedReason) }
+		return mcp.NewToolResultText(string(payload)), nil
+	})
+	if err := server.ServeStdio(mcpServer); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+}
