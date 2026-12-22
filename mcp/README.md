@@ -15,7 +15,8 @@
 
 ### search_cn_patents
 
-- `query` (optional string): 自由关键词或完整 Google Patents 表达式；与下列字段参数至少提供一个
+- `query` (optional string): structured 模式（默认）下为技术关键词，自动转义为精确短语；`raw_expression=true` 时为完整 Google Patents 表达式，原样透传（语法错误由调用方负责）
+- `raw_expression` (optional bool): 高级模式开关；structured 模式负责转义、引号与逻辑组合
 - `title` / `abstract` / `claims` (optional string): 分别映射为 `(ti)`/`(ab)`/`(clm)` 字段操作符
 - `applicant` (optional string): 申请人/受让人，映射 `(pa)`，可用于竞对监控（如 `pa:申请人名 + 公开日区间`）
 - `limit` (optional number): 1–50，默认 10

@@ -18,7 +18,7 @@ func main() {
 	mcpServer := server.NewMCPServer("go-patent-mcp", "0.3.0")
 	tool := mcp.NewTool("search_cn_patents",
 		mcp.WithDescription("Search Chinese patent publications through the Google Patents web index (JSON endpoint). Returns candidate records for prior-art review; zero hits can also mean blocked access or the 18-month publication blind spot, so check blocked/parse_ok in the response. Not a legal novelty conclusion."),
-		mcp.WithString("query", mcp.Description("Free-form technical keywords or a full Google Patents expression; optional when field params are used")),
+		mcp.WithString("query", mcp.Description("Structured mode (default): technical keywords, escaped into an exact phrase. Raw mode (raw_expression=true): a complete Google Patents expression, passed through as-is — syntax errors are then the caller's responsibility")),
 		mcp.WithString("title", mcp.Description("Title keywords; mapped to the (ti) field operator")),
 		mcp.WithString("abstract", mcp.Description("Abstract keywords; mapped to the (ab) field operator")),
 		mcp.WithString("claims", mcp.Description("Claim keywords; mapped to the (clm) field operator")),
@@ -29,39 +29,67 @@ func main() {
 		mcp.WithString("date_to", mcp.Description("Optional upper bound YYYY-MM-DD; the day itself is included by the upstream date operators — pass the next day for an exclusive bound")),
 		mcp.WithString("date_field", mcp.Description("Which date the bounds apply to: filing (default), publication or priority. Note: filings younger than 18 months may not be published yet; zero hits is not proof of absence")),
 		mcp.WithString("sort_by", mcp.Description("Optional sort: relevance or newest")),
+		mcp.WithBoolean("raw_expression", mcp.Description("Advanced mode: treat query as a complete Google Patents expression without escaping (default false = structured mode; query and field params are quoted as exact phrases)")),
 	)
 	mcpServer.AddTool(tool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := request.GetArguments()
 		str := func(name string) string { s, _ := args[name].(string); return s }
 		query, title, abstract, claims, applicant := str("query"), str("title"), str("abstract"), str("claims"), str("applicant")
+		rawExpression := false
+		if b, ok := args["raw_expression"].(bool); ok {
+			rawExpression = b
+		}
 		if query == "" && title == "" && abstract == "" && claims == "" && applicant == "" {
 			return mcp.NewToolResultError("at least one of query, title, abstract, claims or applicant is required"), nil
 		}
 		limit, err := intArg(args, "limit", 10)
-		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		page, err := intArg(args, "page", 1)
-		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		dateFrom, dateTo, dateField, sortBy := str("date_from"), str("date_to"), str("date_field"), str("sort_by")
-		if sortBy != "" && sortBy != "relevance" && sortBy != "newest" { return mcp.NewToolResultError("sort_by must be relevance or newest"), nil }
+		if sortBy != "" && sortBy != "relevance" && sortBy != "newest" {
+			return mcp.NewToolResultError("sort_by must be relevance or newest"), nil
+		}
 		if dateField != "" && dateField != "filing" && dateField != "publication" && dateField != "priority" {
 			return mcp.NewToolResultError("date_field must be filing, publication or priority"), nil
 		}
-		if limit < 1 || limit > 50 { return mcp.NewToolResultError("limit must be between 1 and 50"), nil }
-		if page < 1 || page > 100 { return mcp.NewToolResultError("page must be between 1 and 100"), nil }
-		for name, value := range map[string]string{"date_from": dateFrom, "date_to": dateTo} {
-			if value == "" { continue }
-			if _, err := time.Parse("2006-01-02", value); err != nil { return mcp.NewToolResultError(name + " must use YYYY-MM-DD"), nil }
+		if limit < 1 || limit > 50 {
+			return mcp.NewToolResultError("limit must be between 1 and 50"), nil
 		}
-		if dateFrom != "" && dateTo != "" && dateFrom > dateTo { return mcp.NewToolResultError("date_from must not be after date_to"), nil }
+		if page < 1 || page > 100 {
+			return mcp.NewToolResultError("page must be between 1 and 100"), nil
+		}
+		for name, value := range map[string]string{"date_from": dateFrom, "date_to": dateTo} {
+			if value == "" {
+				continue
+			}
+			if _, err := time.Parse("2006-01-02", value); err != nil {
+				return mcp.NewToolResultError(name + " must use YYYY-MM-DD"), nil
+			}
+		}
+		if dateFrom != "" && dateTo != "" && dateFrom > dateTo {
+			return mcp.NewToolResultError("date_from must not be after date_to"), nil
+		}
 
 		result, err := client.Search(ctx, patent.SearchOptions{
 			Query: query, Title: title, Abstract: abstract, Claims: claims, Applicant: applicant,
 			Limit: limit, Page: page, DateFrom: dateFrom, DateTo: dateTo, DateField: dateField, SortBy: sortBy,
+			RawExpression: rawExpression,
 		})
-		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		payload, err := json.MarshalIndent(result, "", "  ")
-		if err != nil { return nil, fmt.Errorf("encode result: %w", err) }
-		if result.Blocked { fmt.Fprintf(os.Stderr, "WARN blocked/parse failure for %q: %s\n", query+title+abstract+claims+applicant, result.BlockedReason) }
+		if err != nil {
+			return nil, fmt.Errorf("encode result: %w", err)
+		}
+		if result.Blocked {
+			fmt.Fprintf(os.Stderr, "WARN blocked/parse failure for %q: %s\n", query+title+abstract+claims+applicant, result.BlockedReason)
+		}
 		return mcp.NewToolResultText(string(payload)), nil
 	})
 	detailTool := mcp.NewTool("get_patent_detail",
@@ -73,26 +101,47 @@ func main() {
 		args := request.GetArguments()
 		pub, _ := args["publication_number"].(string)
 		claimsLimit, err := intArg(args, "claims_limit", 20)
-		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
-		if claimsLimit < 0 || claimsLimit > 100 { return mcp.NewToolResultError("claims_limit must be between 0 and 100"), nil }
-		if err := patent.ValidatePublicationNumber(pub); err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if claimsLimit < 0 || claimsLimit > 100 {
+			return mcp.NewToolResultError("claims_limit must be between 0 and 100"), nil
+		}
+		if err := patent.ValidatePublicationNumber(pub); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		result, err := client.FetchDetail(ctx, pub, claimsLimit)
-		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		payload, err := json.MarshalIndent(result, "", "  ")
-		if err != nil { return nil, fmt.Errorf("encode result: %w", err) }
-		if result.Blocked { fmt.Fprintf(os.Stderr, "WARN blocked/parse failure for %s: %s\n", result.PublicationNumber, result.BlockedReason) }
+		if err != nil {
+			return nil, fmt.Errorf("encode result: %w", err)
+		}
+		if result.Blocked {
+			fmt.Fprintf(os.Stderr, "WARN blocked/parse failure for %s: %s\n", result.PublicationNumber, result.BlockedReason)
+		}
 		return mcp.NewToolResultText(string(payload)), nil
 	})
-	if err := server.ServeStdio(mcpServer); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+	if err := server.ServeStdio(mcpServer); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
 
 // intArg reads an optional JSON number argument and rejects non-integer
 // values (JSON numbers arrive as float64; 10.5 must not be silently truncated).
 func intArg(args map[string]any, name string, def int) (int, error) {
 	value, present := args[name]
-	if !present || value == nil { return def, nil }
+	if !present || value == nil {
+		return def, nil
+	}
 	number, ok := value.(float64)
-	if !ok { return def, fmt.Errorf("%s must be a number", name) }
-	if number != math.Trunc(number) { return def, fmt.Errorf("%s must be an integer", name) }
+	if !ok {
+		return def, fmt.Errorf("%s must be a number", name)
+	}
+	if number != math.Trunc(number) {
+		return def, fmt.Errorf("%s must be an integer", name)
+	}
 	return int(number), nil
 }

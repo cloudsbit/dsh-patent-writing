@@ -147,3 +147,11 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# epub PoC artifacts (scratch exploration; keep scripts, ignore deps/secrets)
+epub-poc/node_modules/
+epub-poc/key.pem
+epub-poc/cert.pem
+dist-pack/
+.epub-probe/
+.dbg.tmp.sh

@@ -53,21 +53,41 @@ var sampleDetailHTML = `<!doctype html><html><head><meta name="DC.title" content
 </body></html>`
 
 func TestParseXHRLimitedExtractsPatent(t *testing.T) {
-	got, total, pages, parseOK, err := parseXHRLimited([]byte(sampleXHR), 10)
-	if err != nil { t.Fatal(err) }
-	if !parseOK { t.Fatal("parseOK should be true") }
-	if total != 37 || pages != 4 { t.Fatalf("unexpected totals: %d %d", total, pages) }
-	if len(got) != 1 { t.Fatalf("want 1 result, got %d", len(got)) }
+	got, total, pages, parseOK, _, err := parseXHRLimited([]byte(sampleXHR), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parseOK {
+		t.Fatal("parseOK should be true")
+	}
+	if total != 37 || pages != 4 {
+		t.Fatalf("unexpected totals: %d %d", total, pages)
+	}
+	if len(got) != 1 {
+		t.Fatalf("want 1 result, got %d", len(got))
+	}
 	r := got[0]
-	if r.PublicationNumber != "CN123456A" { t.Fatalf("unexpected publication number: %s", r.PublicationNumber) }
-	if r.Title != "一种测试技术" { t.Fatalf("unexpected title: %s", r.Title) }
-	if r.Abstract != "技术摘要 示例" { t.Fatalf("unexpected abstract: %q", r.Abstract) }
-	if r.Applicant != "测试公司" { t.Fatalf("unexpected applicant: %s", r.Applicant) }
+	if r.PublicationNumber != "CN123456A" {
+		t.Fatalf("unexpected publication number: %s", r.PublicationNumber)
+	}
+	if r.Title != "一种测试技术" {
+		t.Fatalf("unexpected title: %s", r.Title)
+	}
+	if r.Abstract != "技术摘要 示例" {
+		t.Fatalf("unexpected abstract: %q", r.Abstract)
+	}
+	if r.Applicant != "测试公司" {
+		t.Fatalf("unexpected applicant: %s", r.Applicant)
+	}
 	if r.FilingDate != "2020-01-01" || r.PublicationDate != "2021-08-17" || r.PriorityDate != "2020-01-02" {
 		t.Fatalf("unexpected dates: %s %s %s", r.FilingDate, r.PublicationDate, r.PriorityDate)
 	}
-	if r.PDFURL != "https://patents.google.com/pdf/CN123456A.pdf" { t.Fatalf("unexpected pdf url: %s", r.PDFURL) }
-	if r.PatentURL != "https://patents.google.com/patent/CN123456A/en" { t.Fatalf("unexpected url: %s", r.PatentURL) }
+	if r.PDFURL != "https://patents.google.com/pdf/CN123456A.pdf" {
+		t.Fatalf("unexpected pdf url: %s", r.PDFURL)
+	}
+	if r.PatentURL != "https://patents.google.com/patent/CN123456A/en" {
+		t.Fatalf("unexpected url: %s", r.PatentURL)
+	}
 }
 
 // Variant payload: inventor packed as a "A;B" string, assignee as an array,
@@ -104,30 +124,84 @@ const variantXHR = `{
 }`
 
 func TestParseXHRLimitedVariantFieldsAndDedupe(t *testing.T) {
-	got, total, pages, parseOK, err := parseXHRLimited([]byte(variantXHR), 10)
-	if err != nil { t.Fatal(err) }
-	if !parseOK { t.Fatal("parseOK should be true") }
-	if total != 2 || pages != 1 { t.Fatalf("unexpected totals: %d %d", total, pages) }
-	if len(got) != 2 { t.Fatalf("want 2 deduped results, got %d: %+v", len(got), got) }
+	got, total, pages, parseOK, _, err := parseXHRLimited([]byte(variantXHR), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parseOK {
+		t.Fatal("parseOK should be true")
+	}
+	if total != 2 || pages != 1 {
+		t.Fatalf("unexpected totals: %d %d", total, pages)
+	}
+	if len(got) != 2 {
+		t.Fatalf("want 2 deduped results, got %d: %+v", len(got), got)
+	}
 	first := got[0]
-	if first.PublicationNumber != "CN777777A" { t.Fatalf("unexpected first: %s", first.PublicationNumber) }
-	if first.Title != "变体字段样本" { t.Fatalf("duplicate should keep first occurrence title: %s", first.Title) }
+	if first.PublicationNumber != "CN777777A" {
+		t.Fatalf("unexpected first: %s", first.PublicationNumber)
+	}
+	if first.Title != "变体字段样本" {
+		t.Fatalf("duplicate should keep first occurrence title: %s", first.Title)
+	}
 	if len(first.Inventors) != 2 || first.Inventors[0] != "王五" || first.Inventors[1] != "赵六" {
 		t.Fatalf("inventor string should split on ';': %v", first.Inventors)
 	}
-	if got[1].PublicationNumber != "CN888888B" { t.Fatalf("unexpected second: %+v", got[1]) }
+	if got[1].PublicationNumber != "CN888888B" {
+		t.Fatalf("unexpected second: %+v", got[1])
+	}
 }
 
 func TestParseXHRLimitedWithoutResultsIsNotOK(t *testing.T) {
-	_, _, _, parseOK, err := parseXHRLimited([]byte(`{"foo":1}`), 10)
-	if err == nil { t.Fatal("want error for missing results object") }
-	if parseOK { t.Fatal("parseOK should be false") }
+	_, _, _, parseOK, _, err := parseXHRLimited([]byte(`{"foo":1}`), 10)
+	if err == nil {
+		t.Fatal("want error for missing results object")
+	}
+	if parseOK {
+		t.Fatal("parseOK should be false")
+	}
+}
+
+func TestParseXHRLimitedWarnsOnSchemaDrift(t *testing.T) {
+	// Positive total but no cluster: must warn so a zero count is not read as "no prior art".
+	_, total, _, parseOK, warnings, err := parseXHRLimited([]byte(`{"results":{"total_num_results":12,"total_num_pages":2,"cluster":[]}}`), 10)
+	if err != nil || !parseOK {
+		t.Fatalf("unexpected: %v %v", parseOK, err)
+	}
+	if total != 12 {
+		t.Fatalf("total: %d", total)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("want schema-drift warning for empty cluster with positive total")
+	}
+
+	// Legitimate zero-hit: zero total, zero pages, no cluster -> informational warning only.
+	_, _, _, _, warnings, err = parseXHRLimited([]byte(`{"results":{"total_num_results":0,"total_num_pages":0}}`), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("want exactly one informational warning, got %v", warnings)
+	}
+
+	// Entries present but all lacking publication_number: warning.
+	_, _, _, _, warnings, err = parseXHRLimited([]byte(`{"results":{"total_num_results":2,"cluster":[{"result":[{"patent":{"title":"x"}},{"patent":{"title":"y"}}]}]}}`), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("want warning for entries missing publication_number")
+	}
 }
 
 func TestSniffBlockedDetectsHTML(t *testing.T) {
 	blocked, reason := sniffBlocked([]byte("<html><body>consent</body></html>"))
-	if !blocked || reason == "" { t.Fatal("HTML body must be reported as blocked") }
-	if blocked, _ := sniffBlocked([]byte("{}")); blocked { t.Fatal("JSON body must not be blocked") }
+	if !blocked || reason == "" {
+		t.Fatal("HTML body must be reported as blocked")
+	}
+	if blocked, _ := sniffBlocked([]byte("{}")); blocked {
+		t.Fatal("JSON body must not be blocked")
+	}
 }
 
 func TestSearchURLBuildsExprAndParams(t *testing.T) {
@@ -136,49 +210,144 @@ func TestSearchURLBuildsExprAndParams(t *testing.T) {
 		Title: "备份", Abstract: "预演", Applicant: "鼎甲", DateFrom: "2020-01-01",
 		DateTo: "2024-12-31", DateField: "publication", Page: 2, SortBy: "newest",
 	})
-	if err != nil { t.Fatal(err) }
-	for _, want := range []string{"%28ti%29%E5%A4%87%E4%BB%BD", "%28ab%29%E9%A2%84%E6%BC%94", "%28pa%29%E9%BC%8E%E7%94%B2", "country%3ACN", "after%3Apublication%3A20200101", "before%3Apublication%3A20241231", "sort=new", "page=2"} {
-		if !strings.Contains(url, want) { t.Fatalf("url missing %s: %s", want, url) }
+	if err != nil {
+		t.Fatal(err)
 	}
-	if expr != "(ti)备份 AND (ab)预演 AND (pa)鼎甲 AND country:CN AND after:publication:20200101 AND before:publication:20241231" {
+	for _, want := range []string{"%28ti%29%22%E5%A4%87%E4%BB%BD%22", "%28ab%29%22%E9%A2%84%E6%BC%94%22", "%28pa%29%22%E9%BC%8E%E7%94%B2%22", "country%3ACN", "after%3Apublication%3A20200101", "before%3Apublication%3A20241231", "sort=new", "page=2"} {
+		if !strings.Contains(url, want) {
+			t.Fatalf("url missing %s: %s", want, url)
+		}
+	}
+	if expr != "(ti)\"备份\" AND (ab)\"预演\" AND (pa)\"鼎甲\" AND country:CN AND after:publication:20200101 AND before:publication:20241231" {
 		t.Fatalf("unexpected expr: %s", expr)
 	}
 }
 
 func TestSearchURLRequiresAtLeastOneTerm(t *testing.T) {
 	c := NewClient(0)
-	if _, _, err := c.SearchURL(SearchOptions{}); err == nil { t.Fatal("want error for empty options") }
+	if _, _, err := c.SearchURL(SearchOptions{}); err == nil {
+		t.Fatal("want error for empty options")
+	}
 }
 
-
+func TestSearchURLRawExpressionMode(t *testing.T) {
+	c := NewClient(0)
+	url, expr, err := c.SearchURL(SearchOptions{
+		Query:         "(ti)备份 AND (ab)(Kubernetes OR K8s)",
+		RawExpression: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExpr := "(ti)备份 AND (ab)(Kubernetes OR K8s) AND country:CN"
+	if expr != wantExpr {
+		t.Fatalf("raw expr mangled: %s", expr)
+	}
+	if !strings.Contains(url, "expr=%28ti%29") {
+		t.Fatalf("raw expr url: %s", url)
+	}
+	// Escaping test: hostile structured input must be quoted and internal quotes escaped.
+	_, expr2, err := c.SearchURL(SearchOptions{Title: "a\"b OR (c)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr2 != "(ti)"+string(rune(34))+"a"+string(rune(92))+string(rune(34))+"b OR (c)"+string(rune(34))+" AND country:CN" {
+		t.Fatalf("escaping wrong: %s", expr2)
+	}
+	if _, _, err := c.SearchURL(SearchOptions{RawExpression: true}); err == nil {
+		t.Fatal("raw_expression with empty query must error")
+	}
+}
 
 func TestParseDetailPageExtractsFields(t *testing.T) {
 	got, err := ParseDetailPage([]byte(sampleDetailHTML), "CN123456A", 10)
-	if err != nil { t.Fatal(err) }
-	if !got.ParseOK { t.Fatal("parseOK should be true") }
-	if got.Title != "一种测试技术" { t.Fatalf("title: %q", got.Title) }
-	if got.Abstract != "测试摘要内容" { t.Fatalf("abstract: %q", got.Abstract) }
-	if got.Applicant != "测试公司" { t.Fatalf("applicant: %q", got.Applicant) }
-	if len(got.Claims) != 2 || got.ClaimsTotal != 2 { t.Fatalf("claims: %d/%d %v", len(got.Claims), got.ClaimsTotal, got.Claims) }
-	if !strings.Contains(got.Claims[0], "步骤A") { t.Fatalf("claim1: %q", got.Claims[0]) }
-	if got.LegalStatus != "Granted" { t.Fatalf("legalStatus: %q", got.LegalStatus) }
-	if got.FilingDate != "2020-01-01" { t.Fatalf("filingDate: %q", got.FilingDate) }
-	if got.PublicationDate != "2021-08-17" { t.Fatalf("publicationDate: %q", got.PublicationDate) }
-	if got.PriorityDate != "2020-01-02" { t.Fatalf("priorityDate: %q", got.PriorityDate) }
-	if len(got.Inventors) != 2 { t.Fatalf("inventors: %v", got.Inventors) }
-	if len(got.Classifications) != 1 || got.Classifications[0] != "H04L 63/08" { t.Fatalf("classifications: %v", got.Classifications) }
-	if len(got.BackwardCitations) != 1 || got.BackwardCitations[0].PublicationNumber != "CN999999A" { t.Fatalf("citations: %+v", got.BackwardCitations) }
-	if got.BackwardCitations[0].URL != "https://patents.google.com/patent/CN999999A/en" { t.Fatalf("citation url: %s", got.BackwardCitations[0].URL) }
-	if len(got.SimilarDocuments) != 1 || got.SimilarDocuments[0].PublicationNumber != "US888888B2" { t.Fatalf("similar: %+v", got.SimilarDocuments) }
-	if len(got.Family) != 1 || got.Family[0].CountryCode != "CN" { t.Fatalf("family: %+v", got.Family) }
-	if !strings.HasSuffix(got.PDFURL, "CN123456A.pdf") { t.Fatalf("pdf: %s", got.PDFURL) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.ParseOK {
+		t.Fatal("parseOK should be true")
+	}
+	if got.Title != "一种测试技术" {
+		t.Fatalf("title: %q", got.Title)
+	}
+	if got.Abstract != "测试摘要内容" {
+		t.Fatalf("abstract: %q", got.Abstract)
+	}
+	if got.Applicant != "测试公司" {
+		t.Fatalf("applicant: %q", got.Applicant)
+	}
+	if len(got.Claims) != 2 || got.ClaimsTotal != 2 {
+		t.Fatalf("claims: %d/%d %v", len(got.Claims), got.ClaimsTotal, got.Claims)
+	}
+	if !strings.Contains(got.Claims[0], "步骤A") {
+		t.Fatalf("claim1: %q", got.Claims[0])
+	}
+	if !got.ClaimsParseOK {
+		t.Fatalf("claims_parse_ok should be true: %v", got.ClaimsParseWarnings)
+	}
+	if got.LegalStatusConfidence != "low" {
+		t.Fatalf("legal_status_confidence should be low, got %q", got.LegalStatusConfidence)
+	}
+	if got.LegalStatus != "Granted" {
+		t.Fatalf("legalStatus: %q", got.LegalStatus)
+	}
+	if got.FilingDate != "2020-01-01" {
+		t.Fatalf("filingDate: %q", got.FilingDate)
+	}
+	if got.PublicationDate != "2021-08-17" {
+		t.Fatalf("publicationDate: %q", got.PublicationDate)
+	}
+	if got.PriorityDate != "2020-01-02" {
+		t.Fatalf("priorityDate: %q", got.PriorityDate)
+	}
+	if len(got.Inventors) != 2 {
+		t.Fatalf("inventors: %v", got.Inventors)
+	}
+	if len(got.Classifications) != 1 || got.Classifications[0] != "H04L 63/08" {
+		t.Fatalf("classifications: %v", got.Classifications)
+	}
+	if len(got.BackwardCitations) != 1 || got.BackwardCitations[0].PublicationNumber != "CN999999A" {
+		t.Fatalf("citations: %+v", got.BackwardCitations)
+	}
+	if got.BackwardCitations[0].URL != "https://patents.google.com/patent/CN999999A/en" {
+		t.Fatalf("citation url: %s", got.BackwardCitations[0].URL)
+	}
+	if len(got.SimilarDocuments) != 1 || got.SimilarDocuments[0].PublicationNumber != "US888888B2" {
+		t.Fatalf("similar: %+v", got.SimilarDocuments)
+	}
+	if len(got.Family) != 1 || got.Family[0].CountryCode != "CN" {
+		t.Fatalf("family: %+v", got.Family)
+	}
+	if !strings.HasSuffix(got.PDFURL, "CN123456A.pdf") {
+		t.Fatalf("pdf: %s", got.PDFURL)
+	}
 }
 
 func TestParseDetailPageClaimsLimit(t *testing.T) {
 	got, err := ParseDetailPage([]byte(sampleDetailHTML), "CN123456A", 1)
-	if err != nil { t.Fatal(err) }
-	if len(got.Claims) != 1 { t.Fatalf("claims limit: %d", len(got.Claims)) }
-	if got.ClaimsTotal != 2 { t.Fatalf("claims total should still be 2: %d", got.ClaimsTotal) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Claims) != 1 {
+		t.Fatalf("claims limit: %d", len(got.Claims))
+	}
+	if got.ClaimsTotal != 2 {
+		t.Fatalf("claims total should still be 2: %d", got.ClaimsTotal)
+	}
+}
+
+func TestParseDetailPageClaimsMarkupButNoClaims(t *testing.T) {
+	html := `<html><head><meta name="DC.title" content="T"/></head><body><section itemprop="claims"><div class="nothing"></div></section></body></html>`
+	got, err := ParseDetailPage([]byte(html), "CN123456A", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ClaimsParseOK {
+		t.Fatal("claims_parse_ok must be false when claims markup yields no claims")
+	}
+	if len(got.ParseWarnings) == 0 {
+		t.Fatal("parse_warnings should carry the claims warning")
+	}
 }
 
 func TestParseDetailPageRejectsForeignMarkup(t *testing.T) {
@@ -189,15 +358,25 @@ func TestParseDetailPageRejectsForeignMarkup(t *testing.T) {
 
 func TestValidatePublicationNumber(t *testing.T) {
 	for _, ok := range []string{"CN123456A", "us2024000123a1", "CN112233445B"} {
-		if err := ValidatePublicationNumber(ok); err != nil { t.Fatalf("%s should pass: %v", ok, err) }
+		if err := ValidatePublicationNumber(ok); err != nil {
+			t.Fatalf("%s should pass: %v", ok, err)
+		}
 	}
 	for _, bad := range []string{"", "hello", "CN12 34A", "一种技术"} {
-		if err := ValidatePublicationNumber(bad); err == nil { t.Fatalf("%q should fail", bad) }
+		if err := ValidatePublicationNumber(bad); err == nil {
+			t.Fatalf("%q should fail", bad)
+		}
 	}
 }
 
 func TestNormalizeDate(t *testing.T) {
-	if got := normalizeDate("20210817"); got != "2021-08-17" { t.Fatalf("got %s", got) }
-	if got := normalizeDate("2021-08-17"); got != "2021-08-17" { t.Fatalf("got %s", got) }
-	if got := normalizeDate(""); got != "" { t.Fatalf("got %s", got) }
+	if got := normalizeDate("20210817"); got != "2021-08-17" {
+		t.Fatalf("got %s", got)
+	}
+	if got := normalizeDate("2021-08-17"); got != "2021-08-17" {
+		t.Fatalf("got %s", got)
+	}
+	if got := normalizeDate(""); got != "" {
+		t.Fatalf("got %s", got)
+	}
 }

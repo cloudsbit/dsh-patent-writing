@@ -35,29 +35,49 @@ type xhrPatent struct {
 // parseXHRLimited decodes one page of the xhr/query JSON payload. It returns
 // parseOK=false when the payload cannot be interpreted (upstream layout change),
 // which callers must surface instead of reporting an empty result set.
-func parseXHRLimited(body []byte, limit int) (results []Result, totalResults, totalPages int, parseOK bool, err error) {
+// parseXHRLimited returns parseWarnings describing fields that looked
+// structurally wrong even when decoding succeeded, so a caller can tell
+// "genuinely zero hits" from "upstream schema drifted".
+func parseXHRLimited(body []byte, limit int) (results []Result, totalResults, totalPages int, parseOK bool, parseWarnings []string, err error) {
 	var payload xhrResponse
 	if decErr := json.Unmarshal(body, &payload); decErr != nil {
-		return nil, 0, 0, false, fmt.Errorf("decode xhr/query JSON: %w", decErr)
+		return nil, 0, 0, false, nil, fmt.Errorf("decode xhr/query JSON: %w", decErr)
 	}
 	if payload.Results == nil {
 		// A well-formed JSON object without results indicates a blocked or
 		// consent page served as JSON, or an upstream schema change.
-		return nil, 0, 0, false, fmt.Errorf("xhr/query payload has no results object")
+		return nil, 0, 0, false, nil, fmt.Errorf("xhr/query payload has no results object")
 	}
 	parseOK = true
 	totalResults = payload.Results.TotalNumResults
 	totalPages = payload.Results.TotalNumPages
+	// Consistency checks: a positive total with no cluster at all is a schema
+	// drift signal, not a "no prior art" result.
+	if totalResults > 0 && len(payload.Results.Cluster) == 0 {
+		parseWarnings = append(parseWarnings, fmt.Sprintf("total_num_results=%d but cluster array is empty (schema drift?)", totalResults))
+	}
+	if totalResults == 0 && totalPages == 0 && len(payload.Results.Cluster) == 0 {
+		parseWarnings = append(parseWarnings, "empty payload: zero total and no cluster (legitimate zero-hit or upstream change; verify with a second query)")
+	}
 	results = make([]Result, 0, limit)
 	// The same publication can appear in several clusters (exact match plus
 	// family/similar groupings); dedupe keeps the first occurrence.
 	seen := make(map[string]struct{})
+	missingPub, seenPatents := 0, 0
 	for _, cluster := range payload.Results.Cluster {
 		for _, item := range cluster.Result {
-			if item.Patent == nil { continue }
+			if item.Patent == nil {
+				continue
+			}
+			seenPatents++
 			p := item.Patent
-			if p.PublicationNumber == "" { continue }
-			if _, duplicate := seen[p.PublicationNumber]; duplicate { continue }
+			if p.PublicationNumber == "" {
+				missingPub++
+				continue
+			}
+			if _, duplicate := seen[p.PublicationNumber]; duplicate {
+				continue
+			}
 			seen[p.PublicationNumber] = struct{}{}
 			res := Result{
 				PublicationNumber: p.PublicationNumber,
@@ -73,45 +93,68 @@ func parseXHRLimited(body []byte, limit int) (results []Result, totalResults, to
 			for _, inv := range rawStringList(p.Inventor) {
 				// A single inventor string may pack several names with "; ".
 				for _, piece := range strings.Split(inv, ";") {
-					if cleaned := cleanText(piece); cleaned != "" { res.Inventors = append(res.Inventors, cleaned) }
+					if cleaned := cleanText(piece); cleaned != "" {
+						res.Inventors = append(res.Inventors, cleaned)
+					}
 				}
 			}
 			results = append(results, res)
-			if len(results) >= limit { return results, totalResults, totalPages, parseOK, nil }
+			if len(results) >= limit {
+				break
+			}
 		}
 	}
-	return results, totalResults, totalPages, parseOK, nil
+	if seenPatents > 0 && missingPub == seenPatents {
+		parseWarnings = append(parseWarnings, fmt.Sprintf("all %d patent entries lack publication_number (schema drift?)", seenPatents))
+	} else if missingPub > 0 {
+		parseWarnings = append(parseWarnings, fmt.Sprintf("%d/%d patent entries lack publication_number and were skipped", missingPub, seenPatents))
+	}
+	return results, totalResults, totalPages, parseOK, parseWarnings, nil
 }
 
 // sniffBlocked reports whether an HTTP-200 body is actually HTML (challenge,
 // consent or error page) rather than the expected JSON.
 func sniffBlocked(body []byte) (bool, string) {
 	trimmed := strings.TrimLeft(string(body), "\ufeff \t\r\n")
-	if trimmed == "" { return true, "empty response body" }
-	if strings.HasPrefix(trimmed, "<") { return true, "upstream returned an HTML page instead of JSON (challenge/consent/error page)" }
+	if trimmed == "" {
+		return true, "empty response body"
+	}
+	if strings.HasPrefix(trimmed, "<") {
+		return true, "upstream returned an HTML page instead of JSON (challenge/consent/error page)"
+	}
 	return false, ""
 }
 
 // firstRawString handles fields that may arrive as a string, a list or absent.
 func firstRawString(raw json.RawMessage) string {
 	list := rawStringList(raw)
-	if len(list) == 0 { return "" }
+	if len(list) == 0 {
+		return ""
+	}
 	return list[0]
 }
 
 func rawStringList(raw json.RawMessage) []string {
-	if len(raw) == 0 { return nil }
+	if len(raw) == 0 {
+		return nil
+	}
 	var single string
-	if err := json.Unmarshal(raw, &single); err == nil { return []string{single} }
+	if err := json.Unmarshal(raw, &single); err == nil {
+		return []string{single}
+	}
 	var many []string
-	if err := json.Unmarshal(raw, &many); err == nil { return many }
+	if err := json.Unmarshal(raw, &many); err == nil {
+		return many
+	}
 	return nil
 }
 
 // normalizeDate accepts 2021-08-17 and 20210817 and always yields YYYY-MM-DD.
 func normalizeDate(s string) string {
 	digits := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' { return r }
+		if r >= '0' && r <= '9' {
+			return r
+		}
 		return -1
 	}, s)
 	switch len(digits) {
@@ -125,8 +168,12 @@ func normalizeDate(s string) string {
 }
 
 func absGoogleURL(u string) string {
-	if u == "" { return "" }
-	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") { return u }
+	if u == "" {
+		return ""
+	}
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		return u
+	}
 	return "https://patents.google.com" + u
 }
 

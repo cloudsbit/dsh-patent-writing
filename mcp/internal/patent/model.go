@@ -19,27 +19,31 @@ type Result struct {
 // caller can distinguish "no hits" from "the upstream page could not be read";
 // an empty result list must never be read as proof that prior art does not exist.
 type SearchResponse struct {
-	Query        string   `json:"query"`
-	Expr         string   `json:"expr,omitempty"`
-	SearchURL    string   `json:"search_url"`
-	Source       string   `json:"source"`
-	RetrievedAt  string   `json:"retrieved_at"`
-	Page         int      `json:"page"`
-	PerPage      int      `json:"per_page,omitempty"`
-	TotalResults int      `json:"total_results,omitempty"`
-	TotalPages   int      `json:"total_pages,omitempty"`
-	Count        int      `json:"count"`
-	Results      []Result `json:"results"`
-	ParseOK      bool     `json:"parse_ok"`
-	Blocked      bool     `json:"blocked"`
-	BlockedReason string  `json:"blocked_reason,omitempty"`
-	Notice       string   `json:"notice"`
+	Query         string   `json:"query"`
+	Expr          string   `json:"expr,omitempty"`
+	SearchURL     string   `json:"search_url"`
+	Source        string   `json:"source"`
+	RetrievedAt   string   `json:"retrieved_at"`
+	Page          int      `json:"page"`
+	PerPage       int      `json:"per_page,omitempty"`
+	TotalResults  int      `json:"total_results,omitempty"`
+	TotalPages    int      `json:"total_pages,omitempty"`
+	Count         int      `json:"count"`
+	Results       []Result `json:"results"`
+	ParseOK       bool     `json:"parse_ok"`
+	Blocked       bool     `json:"blocked"`
+	BlockedReason string   `json:"blocked_reason,omitempty"`
+	// ParseWarnings lists structural oddities (schema drift, entries missing
+	// publication numbers) that do not block but weaken confidence in a zero
+	// or partial result. The Skill must surface them next to any "no hits" claim.
+	ParseWarnings []string `json:"parse_warnings,omitempty"`
+	Notice        string   `json:"notice"`
 }
 
 // LegalEvent is one entry of the patent's legal-events timeline.
 type LegalEvent struct {
-	Date   string `json:"date,omitempty"`
-	Title  string `json:"title,omitempty"`
+	Date  string `json:"date,omitempty"`
+	Title string `json:"title,omitempty"`
 }
 
 // Citation is one backward/similar reference row on the detail page.
@@ -53,36 +57,45 @@ type Citation struct {
 
 // FamilyApplication is one member of the worldwide (simple patent family).
 type FamilyApplication struct {
-	CountryCode     string `json:"country_code"`
+	CountryCode       string `json:"country_code"`
 	ApplicationNumber string `json:"application_number"`
 }
 
 // DetailResponse is the MCP-facing envelope for get_patent_detail.
 type DetailResponse struct {
-	PublicationNumber string              `json:"publication_number"`
-	Title             string              `json:"title,omitempty"`
-	Abstract          string              `json:"abstract,omitempty"`
-	Claims            []string            `json:"claims,omitempty"`
-	ClaimsTotal       int                 `json:"claims_total,omitempty"`
-	LegalStatus       string              `json:"legal_status,omitempty"`
-	LegalEvents       []LegalEvent        `json:"legal_events,omitempty"`
-	Applicant         string              `json:"applicant,omitempty"`
-	Inventors         []string            `json:"inventors,omitempty"`
-	FilingDate        string              `json:"filing_date,omitempty"`
-	PublicationDate   string              `json:"publication_date,omitempty"`
-	PriorityDate      string              `json:"priority_date,omitempty"`
-	Classifications   []string            `json:"classifications,omitempty"`
-	BackwardCitations []Citation          `json:"backward_citations,omitempty"`
-	SimilarDocuments  []Citation          `json:"similar_documents,omitempty"`
-	Family            []FamilyApplication `json:"family,omitempty"`
-	DetailURL         string              `json:"detail_url"`
-	PDFURL            string              `json:"pdf_url,omitempty"`
-	Source            string              `json:"source"`
-	RetrievedAt       string              `json:"retrieved_at"`
-	ParseOK           bool                `json:"parse_ok"`
-	Blocked           bool                `json:"blocked"`
-	BlockedReason     string              `json:"blocked_reason,omitempty"`
-	Notice            string              `json:"notice"`
+	PublicationNumber string   `json:"publication_number"`
+	Title             string   `json:"title,omitempty"`
+	Abstract          string   `json:"abstract,omitempty"`
+	Claims            []string `json:"claims,omitempty"`
+	ClaimsTotal       int      `json:"claims_total,omitempty"`
+	// ClaimsParseOK is false when the page has claims markup but fewer claims
+	// were extracted than the page declares, or none at all.
+	ClaimsParseOK       bool     `json:"claims_parse_ok"`
+	ClaimsParseWarnings []string `json:"claims_parse_warnings,omitempty"`
+	// LegalStatus is the title of the LAST event in the page timeline; DOM
+	// order is not guaranteed to be time order and it is not CNIPA data, so it
+	// is a low-confidence hint. Consumers must read legal_events instead.
+	LegalStatus           string              `json:"legal_status,omitempty"`
+	LegalStatusConfidence string              `json:"legal_status_confidence,omitempty"`
+	LegalEvents           []LegalEvent        `json:"legal_events,omitempty"`
+	Applicant             string              `json:"applicant,omitempty"`
+	Inventors             []string            `json:"inventors,omitempty"`
+	FilingDate            string              `json:"filing_date,omitempty"`
+	PublicationDate       string              `json:"publication_date,omitempty"`
+	PriorityDate          string              `json:"priority_date,omitempty"`
+	Classifications       []string            `json:"classifications,omitempty"`
+	BackwardCitations     []Citation          `json:"backward_citations,omitempty"`
+	SimilarDocuments      []Citation          `json:"similar_documents,omitempty"`
+	Family                []FamilyApplication `json:"family,omitempty"`
+	DetailURL             string              `json:"detail_url"`
+	PDFURL                string              `json:"pdf_url,omitempty"`
+	Source                string              `json:"source"`
+	RetrievedAt           string              `json:"retrieved_at"`
+	ParseOK               bool                `json:"parse_ok"`
+	ParseWarnings         []string            `json:"parse_warnings,omitempty"`
+	Blocked               bool                `json:"blocked"`
+	BlockedReason         string              `json:"blocked_reason,omitempty"`
+	Notice                string              `json:"notice"`
 }
 
 const detailNotice = "详情信息由 Google Patents 详情页尽力解析，字段可能缺失；权利要求以官方文本为准。" +

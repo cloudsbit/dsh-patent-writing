@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,17 +18,34 @@ const xhrBase = "https://patents.google.com/xhr/query"
 // Field params (Title/Abstract/Claims/Applicant) are mapped to Google Patents
 // field operators so callers do not need to remember the raw syntax.
 type SearchOptions struct {
-	Query      string // free-form terms or a full Google Patents expression
-	Title      string // (ti)...
-	Abstract   string // (ab)...
-	Claims     string // (clm)...
-	Applicant  string // (pa)...
-	Limit      int
-	Page       int    // 1-based
-	DateFrom   string // YYYY-MM-DD; optional
-	DateTo     string // YYYY-MM-DD; optional
-	DateField  string // filing (default) | publication | priority
-	SortBy     string // relevance | newest
+	Query     string // free-form terms or a full Google Patents expression
+	Title     string // (ti)...
+	Abstract  string // (ab)...
+	Claims    string // (clm)...
+	Applicant string // (pa)...
+	Limit     int
+	Page      int    // 1-based
+	DateFrom  string // YYYY-MM-DD; optional
+	DateTo    string // YYYY-MM-DD; optional
+	DateField string // filing (default) | publication | priority
+	SortBy    string // relevance | newest
+	// RawExpression (raw_expression mode): Query is a complete Google Patents
+	// expression passed through untouched apart from the country filter.
+	// Default (structured mode) escapes field values into exact phrases.
+	RawExpression bool
+}
+
+// escapeTerm turns a structured-mode value into a quoted exact phrase so
+// parentheses, quotes and boolean operators typed by a user cannot break the
+// expression grammar.
+func escapeTerm(v string) string {
+	cleaned := strings.Join(strings.Fields(strings.TrimSpace(v)), " ")
+	if cleaned == "" {
+		return ""
+	}
+	cleaned = strings.ReplaceAll(cleaned, "\\", "\\\\")
+	cleaned = strings.ReplaceAll(cleaned, "\"", "\\\"")
+	return "\"" + cleaned + "\""
 }
 
 // fetchError carries the classification that decides retry behavior and the
@@ -49,7 +67,9 @@ type Client struct {
 }
 
 func NewClient(timeout time.Duration) *Client {
-	if timeout <= 0 { timeout = 45 * time.Second }
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
 	return &Client{
 		httpClient: &http.Client{Timeout: timeout},
 		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.3",
@@ -60,19 +80,34 @@ func NewClient(timeout time.Duration) *Client {
 // buildExpr turns the fielded options into one Google Patents expression and
 // also returns it so the response can be audited against what was searched.
 func (o SearchOptions) buildExpr() (string, error) {
+	if o.RawExpression {
+		q := strings.TrimSpace(o.Query)
+		if q == "" {
+			return "", fmt.Errorf("raw_expression mode requires a query expression")
+		}
+		return q + " AND country:CN", nil
+	}
 	var parts []string
 	add := func(op, val string) {
-		if v := strings.TrimSpace(val); v != "" { parts = append(parts, "("+op+")"+v) }
+		if v := escapeTerm(val); v != "" {
+			parts = append(parts, "("+op+")"+v)
+		}
 	}
 	add("ti", o.Title)
 	add("ab", o.Abstract)
 	add("clm", o.Claims)
 	add("pa", o.Applicant)
-	if q := strings.TrimSpace(o.Query); q != "" { parts = append(parts, "("+q+")") }
-	if len(parts) == 0 { return "", fmt.Errorf("at least one of query, title, abstract, claims or applicant must be set") }
+	if q := escapeTerm(o.Query); q != "" {
+		parts = append(parts, q)
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf("at least one of query, title, abstract, claims or applicant must be set")
+	}
 	parts = append(parts, "country:CN")
 	field := o.DateField
-	if field == "" { field = "filing" }
+	if field == "" {
+		field = "filing"
+	}
 	switch field {
 	case "filing", "publication", "priority":
 	default:
@@ -82,18 +117,28 @@ func (o SearchOptions) buildExpr() (string, error) {
 	// Google Patents date operators are inclusive of the given day
 	// (after:D = on/after D, before:D = on/before D per upstream docs);
 	// callers needing an exclusive upper bound should pass date_to + 1 day.
-	if o.DateFrom != "" { parts = append(parts, "after:"+field+":"+compact(o.DateFrom)) }
-	if o.DateTo != "" { parts = append(parts, "before:"+field+":"+compact(o.DateTo)) }
+	if o.DateFrom != "" {
+		parts = append(parts, "after:"+field+":"+compact(o.DateFrom))
+	}
+	if o.DateTo != "" {
+		parts = append(parts, "before:"+field+":"+compact(o.DateTo))
+	}
 	return strings.Join(parts, " AND "), nil
 }
 
 func (c *Client) SearchURL(opts SearchOptions) (string, string, error) {
 	expr, err := opts.buildExpr()
-	if err != nil { return "", "", err }
+	if err != nil {
+		return "", "", err
+	}
 	values := url.Values{}
 	values.Set("expr", expr)
-	if opts.SortBy == "newest" { values.Set("sort", "new") }
-	if opts.Page > 1 { values.Set("page", strconv.Itoa(opts.Page)) }
+	if opts.SortBy == "newest" {
+		values.Set("sort", "new")
+	}
+	if opts.Page > 1 {
+		values.Set("page", strconv.Itoa(opts.Page))
+	}
 	return xhrBase + "?" + values.Encode(), expr, nil
 }
 
@@ -107,16 +152,26 @@ func (c *Client) fetchWithRetry(ctx context.Context, requestURL string) ([]byte,
 		if attempt > 0 {
 			delay := time.Duration(attempt) * 2 * time.Second
 			if fe, ok := lastErr.(*fetchError); ok && fe.retryAfter > 0 {
-				if fe.retryAfter > 30*time.Second { fe.retryAfter = 30 * time.Second }
+				if fe.retryAfter > 30*time.Second {
+					fe.retryAfter = 30 * time.Second
+				}
 				delay = fe.retryAfter
 			}
-			if err := sleepContext(ctx, delay); err != nil { return nil, err }
+			if err := sleepContext(ctx, delay); err != nil {
+				return nil, err
+			}
 		}
 		body, lastErr = c.fetch(ctx, requestURL)
-		if lastErr == nil { return body, nil }
-		if ctx.Err() != nil { return nil, ctx.Err() }
+		if lastErr == nil {
+			return body, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		fe, ok := lastErr.(*fetchError)
-		if ok && !fe.retryable { return nil, fe }
+		if ok && !fe.retryable {
+			return nil, fe
+		}
 	}
 	return nil, lastErr
 }
@@ -134,10 +189,16 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 
 func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse, error) {
 	limit := opts.Limit
-	if limit <= 0 { limit = 10 }
-	if limit > 50 { limit = 50 }
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 50 {
+		limit = 50
+	}
 	page := opts.Page
-	if page < 1 { page = 1 }
+	if page < 1 {
+		page = 1
+	}
 
 	searchURL, expr, err := c.SearchURL(opts)
 	if err != nil {
@@ -161,15 +222,21 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 		}, nil
 	}
 
-	results, totalResults, totalPages, parseOK, parseErr := parseXHRLimited(body, limit)
+	results, totalResults, totalPages, parseOK, parseWarnings, parseErr := parseXHRLimited(body, limit)
 	resp := SearchResponse{
 		Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
 		RetrievedAt: nowUTC(), Page: page, PerPage: limit,
 		TotalResults: totalResults, TotalPages: totalPages,
 		Count: len(results), Results: results, ParseOK: parseOK,
-		Notice: defaultNotice,
+		ParseWarnings: parseWarnings, Notice: defaultNotice,
 	}
-	if parseErr != nil { resp.Blocked = true; resp.BlockedReason = parseErr.Error() }
+	if parseErr != nil {
+		resp.Blocked = true
+		resp.BlockedReason = parseErr.Error()
+	}
+	if len(parseWarnings) > 0 {
+		fmt.Fprintf(os.Stderr, "WARN parse warnings for %q: %s\n", expr, strings.Join(parseWarnings, "; "))
+	}
 	return resp, nil
 }
 
@@ -180,7 +247,9 @@ const detailBase = "https://patents.google.com/patent/"
 // mistakes an unread page for a data-free patent.
 func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (DetailResponse, error) {
 	pub = strings.ToUpper(strings.TrimSpace(pub))
-	if err := ValidatePublicationNumber(pub); err != nil { return DetailResponse{}, err }
+	if err := ValidatePublicationNumber(pub); err != nil {
+		return DetailResponse{}, err
+	}
 	detailURL := detailBase + pub + "/en"
 
 	body, lastErr := c.fetchWithRetry(ctx, detailURL)
@@ -195,6 +264,9 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 	resp, parseErr := ParseDetailPage(body, pub, claimsLimit)
 	resp.Source = sourceLabel()
 	resp.RetrievedAt = nowUTC()
+	if len(resp.ParseWarnings) > 0 {
+		fmt.Fprintf(os.Stderr, "WARN detail parse warnings for %s: %s\n", pub, strings.Join(resp.ParseWarnings, "; "))
+	}
 	if parseErr != nil {
 		resp.ParseOK = false
 		resp.Blocked = true
@@ -207,7 +279,9 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 // fetch performs one HTTP GET and classifies the outcome into fetchError.
 func (c *Client) fetch(ctx context.Context, requestURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
-	if err != nil { return nil, fmt.Errorf("build request: %w", err) }
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json, text/html, */*")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
@@ -217,8 +291,17 @@ func (c *Client) fetch(ctx context.Context, requestURL string) ([]byte, error) {
 		return nil, &fetchError{retryable: true, msg: fmt.Sprintf("Google Patents request failed: %v", err)}
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if readErr != nil { return nil, &fetchError{retryable: true, msg: fmt.Sprintf("read response: %v", readErr)} }
+	// Read one byte past the cap so an oversized body is detected explicitly
+	// instead of silently truncated (which would surface as a bogus parse error).
+	const maxBodySize = 8 << 20
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
+	if readErr != nil {
+		return nil, &fetchError{retryable: true, msg: fmt.Sprintf("read response: %v", readErr)}
+	}
+	if len(raw) > maxBodySize {
+		return nil, &fetchError{status: resp.StatusCode, retryable: false, msg: fmt.Sprintf("response_too_large: upstream body exceeds %d MiB limit", maxBodySize>>20)}
+	}
+	body := raw
 	status := resp.StatusCode
 	switch {
 	case status == http.StatusTooManyRequests:
@@ -239,12 +322,16 @@ func (c *Client) fetch(ctx context.Context, requestURL string) ([]byte, error) {
 // return 0 and the caller falls back to its default backoff.
 func parseRetryAfter(value string) time.Duration {
 	value = strings.TrimSpace(value)
-	if value == "" { return 0 }
+	if value == "" {
+		return 0
+	}
 	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
 		return time.Duration(seconds) * time.Second
 	}
 	if when, err := http.ParseTime(value); err == nil {
-		if d := time.Until(when); d > 0 { return d }
+		if d := time.Until(when); d > 0 {
+			return d
+		}
 	}
 	return 0
 }
