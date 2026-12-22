@@ -3,7 +3,7 @@ package patent
 import "context"
 
 // Version is the MCP server / binary version, shared with the User-Agent.
-const Version = "0.9.0"
+const Version = "0.10.0"
 
 // Provider is one patent data source behind the MCP tools. The router treats
 // every provider as potentially unavailable: it fails over to the next source

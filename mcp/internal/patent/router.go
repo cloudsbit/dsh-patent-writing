@@ -34,6 +34,15 @@ func NewRouter(providers ...Provider) *Router {
 // Providers returns the configured provider list in priority order.
 func (r *Router) Providers() []Provider { return r.providers }
 
+// Close releases resources held by the providers (persistent cache handles).
+func (r *Router) Close() {
+	for _, p := range r.providers {
+		if c, ok := p.(interface{ Close() }); ok {
+			c.Close()
+		}
+	}
+}
+
 // MultiDiagnosis is the router-level diagnosis output: the union of every
 // provider's status plus the shared proxy path information.
 type MultiDiagnosis struct {
@@ -51,6 +60,7 @@ type MultiDiagnosis struct {
 	Providers              []ProviderStatus `json:"providers"`
 	Diagnosis              string           `json:"diagnosis"`
 	Detail                 string           `json:"detail,omitempty"`
+	Cache                  *CacheStats      `json:"cache,omitempty"`
 }
 
 // Diagnose probes every provider (each with its own 5-minute cache) and
@@ -76,6 +86,11 @@ func (r *Router) Diagnose(ctx context.Context) *MultiDiagnosis {
 	var google *ProviderStatus
 	configured := 0
 	for _, p := range r.providers {
+		if d.Cache == nil {
+			if cs, ok := p.(interface{ CacheStats() *CacheStats }); ok {
+				d.Cache = cs.CacheStats()
+			}
+		}
 		st := p.Diagnose(ctx)
 		if st.Configured {
 			configured++

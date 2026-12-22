@@ -38,7 +38,7 @@
 
 Google Patents 对短时间高频请求会按出口 IP 返回 503/429 甚至临时封禁（首页也 503）。v0.7.0 起所有工具共享同一套防护层（`internal/patent/guard.go`），把总请求量压到人工浏览的水平：
 
-1. **响应缓存**：以完整请求 URL 为 key（sha256）。搜索结果缓存 24h，详情页缓存 7 天；命中缓存不发任何上游请求。
+1. **响应缓存**：以完整请求 URL 为 key（sha256）。搜索结果缓存 24h，详情页缓存 7 天；命中缓存不发任何上游请求。v0.10.0 起缓存分两层：内存 LRU（512 条，热路径）+ SQLite 持久层（跨进程/跨会话存活，见下节）。
 2. **singleflight 并发去重**：多个并发的相同查询/详情请求合并为一次上游调用，其余等待共享结果。
 3. **全局限流**：并发 1（串行）+ 相邻请求最小间隔 10 秒（≈6 次/分钟，搜索与详情共享同一配额）。
 4. **熔断器（circuit breaker）**：任一请求收到 503/429 即触发全服务暂停，梯度为 60s → 3min → 10min → 30min（按连续失败次数递增，收到 200 复位）。熔断期间所有请求**快速失败**并在 `blocked_reason` 中说明剩余暂停时长，不做探测请求去"试探"封锁是否解除——避免把临时封禁打成永久封禁。
@@ -67,6 +67,22 @@ v0.9.0 起检索不再绑定 Google Patents：`internal/patent/provider.go` 定�
 - **失败转移**：某 Provider 返回 blocked/错误时自动尝试下一个；全部失败时返回 `error.code = "PATENT_PROVIDERS_UNAVAILABLE"` 并列出各 Provider 的失败原因。参数校验类错误不会触发转移。
 - **诊断**：`diagnose_patent_provider` 输出 `provider: "router"`，包含 `active_provider`、各 Provider 的状态（`provider_statuses`）和路由器级 `diagnosis`（全部正常 → `upstream_ok`；全部不可用 → `all_providers_unavailable`；部分可用 → `degraded`）。
 - **注意**：EPO OPS 的中国专利全文/摘要覆盖以官方索引为准，检索结果用于查新候选，正式引用前仍需在 CNIPA 官方库复核原文。
+
+## 本地 SQLite 缓存（v0.10.0）
+
+v0.10.0 把响应缓存从"仅内存"扩展为"内存 + SQLite 持久层"：MCP 进程退出、DSH 会话重启后，之前检索过的查询和专利详情仍然命中，不再重复请求上游（减少 503 熔断触发，也保留历史结果供复查）。
+
+- **驱动**：`modernc.org/sqlite`（纯 Go，无需 CGO），`CGO_ENABLED=0` 下 5 平台交叉编译不受影响，二进制体积基本不变（约 12 MB）。
+- **默认路径**：`<os.UserCacheDir()>/go-patent-mcp/cache.db`（Linux `~/.cache/go-patent-mcp/cache.db`，macOS `~/Library/Caches/go-patent-mcp/cache.db`，Windows `%LocalAppData%\go-patent-mcp\cache.db`）。
+- **环境变量**：
+  - `PATENT_CACHE_PATH=<file>`：自定义数据库路径；设为 `off` 关闭持久层
+  - `PATENT_CACHE_DISABLED=1`：关闭持久层（仅内存缓存）
+- **表结构**：`cache(key TEXT PRIMARY KEY, url TEXT, body BLOB, created_at INTEGER, expires_at INTEGER, hits INTEGER)`，key 为请求 URL 的 sha256，url 列为原始请求 URL（便于用 sqlite3 直接查看），hits 记录命中次数。
+- **读写策略**：先查内存，未命中再查 SQLite 并以剩余 TTL 回填内存；写入时同时写两层。WAL 日志 + `busy_timeout(5000)` 支持多进程/多会话共享同一文件；`journal_mode=WAL`、`synchronous=NORMAL`。过期行在打开时和每次写入时清理；总行数上限 2000，超出按 `created_at` 淘汰最旧。
+- **降级**：数据库无法打开（路径不可写、文件损坏等）时向 stderr 打一行 `patent-mcp: persistent cache disabled: ...` 并退回纯内存缓存，不影响工具可用性。
+- **诊断**：`diagnose_patent_provider` 输出新增 `cache: {persistent, path, entries, bytes}`，可用于确认持久层已启用及当前条目数。
+- **测试**：`cache_sqlite_test.go` 覆盖 写入→关闭→重开命中、过期清理、上限淘汰、guard 跨实例回填、环境变量禁用、默认路径解析；包级 `TestMain` 默认设置 `PATENT_CACHE_DISABLED=1`，测试不会碰用户真实缓存文件。
+- **说明**：缓存的是上游原始响应体（搜索结果/详情页 XML 或 JSON），不含凭据；多 Provider 共用同一张表（key 含完整请求 URL，EPO 与 Google 互不冲突）。
 
 ## Build / run
 

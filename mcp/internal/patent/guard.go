@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"os"
 	"sync"
 	"time"
 )
@@ -54,6 +55,7 @@ type guard struct {
 	consec503   int                // consecutive 5xx/429 responses
 	cache       map[string]cacheEntry
 	flights     map[string]*flight
+	store       *sqliteCache // persistent layer (nil when disabled/unavailable)
 }
 
 func newGuard() *guard { return newGuardInterval(rateInterval) }
@@ -62,11 +64,19 @@ func newGuardInterval(interval time.Duration) *guard {
 	if interval <= 0 {
 		interval = rateInterval
 	}
-	return &guard{
+	g := &guard{
 		interval: interval,
 		cache:    make(map[string]cacheEntry),
 		flights:  make(map[string]*flight),
 	}
+	// The persistent layer is best-effort: if the DB cannot be opened the
+	// server keeps working with the in-memory cache only.
+	if store, err := openSQLiteCache(defaultCachePath()); err != nil {
+		fmt.Fprintf(os.Stderr, "patent-mcp: persistent cache disabled: %v\n", err)
+	} else if store != nil {
+		g.store = store
+	}
+	return g
 }
 
 // wait blocks until the rate limiter allows a request and the circuit breaker
@@ -136,30 +146,83 @@ func (g *guard) success() {
 
 // cacheGet returns a cached body for key if present and unexpired.
 func (g *guard) cacheGet(key string) ([]byte, bool) {
+	now := time.Now()
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	e, ok := g.cache[key]
-	if !ok || time.Now().After(e.expires) {
-		if ok {
-			delete(g.cache, key)
-		}
+	if ok && !now.After(e.expires) {
+		g.mu.Unlock()
+		return e.body, true
+	}
+	if ok {
+		delete(g.cache, key)
+	}
+	store := g.store
+	g.mu.Unlock()
+	if store == nil {
 		return nil, false
 	}
-	return e.body, true
+	// Memory miss: consult the persistent layer and rehydrate the memory
+	// entry with the remaining TTL (a restart or another session may have
+	// populated it).
+	body, exp, ok := store.get(key, now)
+	if !ok {
+		return nil, false
+	}
+	g.mu.Lock()
+	if len(g.cache) >= 512 {
+		for k := range g.cache {
+			delete(g.cache, k)
+			break
+		}
+	}
+	g.cache[key] = cacheEntry{body: body, expires: exp}
+	g.mu.Unlock()
+	return body, true
 }
 
-// cachePut stores a body under key with the given TTL.
+// cachePut stores a body under key with the given TTL in both the memory and
+// the persistent layer.
 func (g *guard) cachePut(key string, body []byte, ttl time.Duration) {
+	g.cachePutURL(key, "", body, ttl)
+}
+
+// cachePutURL is cachePut with the source URL recorded in the persistent
+// layer (the url column makes the DB inspectable with plain sqlite3).
+func (g *guard) cachePutURL(key, rawURL string, body []byte, ttl time.Duration) {
+	now := time.Now()
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	// bound the cache so a long-lived process cannot grow without limit
+	// bound the memory cache so a long-lived process cannot grow without limit
 	for len(g.cache) >= 512 {
 		for k := range g.cache {
 			delete(g.cache, k)
 			break
 		}
 	}
-	g.cache[key] = cacheEntry{body: body, expires: time.Now().Add(ttl)}
+	g.cache[key] = cacheEntry{body: body, expires: now.Add(ttl)}
+	store := g.store
+	g.mu.Unlock()
+	if store != nil {
+		store.put(key, rawURL, body, ttl, now)
+	}
+}
+
+// close releases the persistent store (called on server shutdown).
+func (g *guard) close() {
+	if g.store != nil {
+		g.store.close()
+	}
+}
+
+// cacheStats reports the persistent layer's state for diagnostics.
+func (g *guard) cacheStats() *CacheStats {
+	if g.store == nil {
+		return &CacheStats{Persistent: false}
+	}
+	entries, bytes, err := g.store.stats()
+	if err != nil {
+		return &CacheStats{Persistent: true, Path: g.store.path}
+	}
+	return &CacheStats{Persistent: true, Path: g.store.path, Entries: entries, Bytes: bytes}
 }
 
 // singleflight collapses concurrent identical requests into one upstream call.

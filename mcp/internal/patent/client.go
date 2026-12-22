@@ -222,6 +222,12 @@ func (c *Client) SearchURL(opts SearchOptions) (string, string, error) {
 	return xhrBase + "?" + values.Encode(), expr, nil
 }
 
+// CacheStats reports the persistent cache layer's state (diagnostics).
+func (c *Client) CacheStats() *CacheStats { return c.guard.cacheStats() }
+
+// Close releases the persistent cache handle on shutdown.
+func (c *Client) Close() { c.guard.close() }
+
 // fetchCached answers identical requests from the response cache, collapses
 // concurrent identical requests into one upstream call (singleflight), and
 // only then performs the rate-limited, breaker-protected retry loop. The TTL
@@ -235,7 +241,7 @@ func (c *Client) fetchCached(ctx context.Context, requestURL string, ttl time.Du
 		return c.fetchWithRetry(ctx, requestURL)
 	})
 	if err == nil && body != nil {
-		c.guard.cachePut(key, body, ttl)
+		c.guard.cachePutURL(key, requestURL, body, ttl)
 	}
 	return body, err
 }

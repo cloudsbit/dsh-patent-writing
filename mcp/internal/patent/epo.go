@@ -80,6 +80,12 @@ func NewEPOClient(cfg EPOConfig, timeout time.Duration) *EPOClient {
 	}
 }
 
+// CacheStats reports the persistent cache layer's state (diagnostics).
+func (c *EPOClient) CacheStats() *CacheStats { return c.guard.cacheStats() }
+
+// Close releases the persistent cache handle on shutdown.
+func (c *EPOClient) Close() { c.guard.close() }
+
 func (c *EPOClient) Name() string      { return "epo_ops" }
 func (c *EPOClient) Configured() bool  { return c.cfg.Configured() }
 func epoSourceLabel() string           { return "EPO Open Patent Services (OPS) REST API — official EPO data" }
@@ -294,7 +300,7 @@ func (c *EPOClient) fetchCachedEPO(ctx context.Context, endpoint, op string, ttl
 		}
 		return nil, &fetchError{code: CodeEPOTransport, retryable: true, msg: err.Error()}
 	}
-	c.guard.cachePut(key, body, ttl)
+	c.guard.cachePutURL(key, c.cfg.BaseURL+endpoint, body, ttl)
 	return body, nil
 }
 

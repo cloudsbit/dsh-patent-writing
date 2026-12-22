@@ -134,7 +134,7 @@ func main() {
 	})
 
 	diagnoseTool := mcp.NewTool("diagnose_patent_provider",
-		mcp.WithDescription("Report every patent provider's status: per-provider configured/available/circuit-breaker/diagnosis (EPO OPS auth or quota failures; Google Patents google.com vs patents.google.com probe) plus the shared proxy path, and which provider is currently active. Low-frequency, cached 5 min; call it when search_cn_patents or get_patent_detail returns blocked=true; do NOT use it to probe whether a block has lifted — results are cached and probes do not bypass circuit breakers. No cookies or credentials are sent or logged."),
+		mcp.WithDescription("Report every patent provider's status: per-provider configured/available/circuit-breaker/diagnosis (EPO OPS auth or quota failures; Google Patents google.com vs patents.google.com probe) plus the shared proxy path, and which provider is currently active. Also reports the persistent cache layer (cache: persistent/path/entries/bytes). Low-frequency, cached 5 min; call it when search_cn_patents or get_patent_detail returns blocked=true; do NOT use it to probe whether a block has lifted — results are cached and probes do not bypass circuit breakers. No cookies or credentials are sent or logged."),
 	)
 	mcpServer.AddTool(diagnoseTool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		diagnosis := router.Diagnose(ctx)
@@ -146,9 +146,11 @@ func main() {
 	})
 
 	if err := server.ServeStdio(mcpServer); err != nil {
+		router.Close()
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	router.Close()
 }
 
 // intArg reads an optional JSON number argument and rejects non-integer
