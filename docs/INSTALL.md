@@ -41,6 +41,17 @@ dsh plugin --profile web add file:/absolute/path/dist-pack/dsh-plugin-patent-wri
 - <profile> 按实际环境替换（本机为 web）。命令内部用 pnpm 把 tarball 写入 <DSH_HOME>/profiles/<profile>/package.json 并安装到 node_modules/。
 - tarball 必须放在双方可见的路径；/tmp 在部分沙箱环境不共享，放工作区目录最稳。
 
+### 3.0 postinstall 供应链（v0.6.3+）
+
+postinstall 按以下优先级自动准备当前平台的 MCP 二进制：
+
+1. **随包分发**：npm 包内 `mcp/dist/` 已有当前平台二进制（pack 前跑过 `make release`）——直接使用；
+2. **预编译下载**：从 GitHub release（`releases/download/v<版本>/`）下载 `go-patent-mcp-<os>-<arch>` 并按 `SHA256SUMS` 校验哈希（可用 `PATENT_MCP_DOWNLOAD_BASE` 指向自建镜像；`PATENT_MCP_SKIP_DOWNLOAD=1` 跳过）；
+3. **源码构建**：本机 Go ≥1.25 直接 `go build`；
+4. 全部失败：打印手动步骤（`PATENT_MCP_REQUIRE_BUILD=1` 时安装失败）。
+
+诊断：`npm run mcp:doctor` 检查二进制/launcher/stdio 握手/工具注册。
+
 ### 3.1 ⚠️ pnpm 拦截 postinstall（已知行为）
 
 pnpm ≥10 默认忽略依赖包的构建脚本，安装时会提示：
