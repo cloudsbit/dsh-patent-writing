@@ -1,0 +1,18 @@
+# Registers the go-patent MCP stdio server with DSH. This file is a template:
+# render it with "node scripts/enable-mcp.mjs" (fills the plugin-root
+# placeholder below with this package's absolute path), then either
+# pass the rendered file once:
+#   dsh web --patch <rendered-file>
+# or merge the single "- id: patent-mcp" row into a persistent user patch
+# layer ($DSH_HOME/cordis.patch.yml for every profile, or
+# $DSH_HOME/profiles/<name>/cordis.patch.yml for one profile) without
+# overwriting unrelated rows.
+- insert:
+    - id: patent-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: patent
+        transport: stdio
+        command: __PLUGIN_ROOT__
+        args: []
+        failOnStartupError: false

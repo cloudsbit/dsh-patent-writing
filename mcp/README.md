@@ -72,9 +72,19 @@ The config format is illustrative; DSH's installed MCP client configuration cont
 - `cmd/patent-mcp`: executable entrypoint and MCP tool registration
 - `internal/patent`: expression/URL construction, HTTP client with retry, JSON parser and result model
 
+## DSH 自动接入
+
+```bash
+npm install          # postinstall：优先用随包 dist 二进制；缺省时用本机 go 直接构建（需 Go >= 1.25）；PATENT_MCP_SKIP_BUILD=1 跳过、PATENT_MCP_REQUIRE_BUILD=1 失败即退出
+npm run mcp:enable   # 渲染 mcp/patent-mcp.cordis.yml 到 ~/.dsh/patent-mcp.cordis.yml（stdio，command 指向 launcher），打印 dsh web --patch 用法
+```
+
+overlay 注册的是 `@deepseek-ai/dsh-mcp-client` 行（`transport: stdio` + `command`/`args`），与 DSH 官方 MCP 接入契约一致；启动后确认工具以 `mcp__patent__search_cn_patents` / `mcp__patent__get_patent_detail` 出现在工具列表。
+
 ## Roadmap
 
 1. 以真实抓包样例补充 xhr/query fixture 测试（当前 fixture 为手工构造，字段名需在可出网环境用真实响应核对）。
 2. 原始响应与检索 URL 存档（save_raw_dir 参数或环境变量），供交底书附录回溯核验。
-3. 检索矩阵批查工具（同义词/多检索式聚合命中统计），配合 patent-disclosure skill 的"每功能点多组同义检索"协议。
+3. 检索矩阵批查工具（同义词/多检索式聚合命中统计，按公开号合并），配合 patent-disclosure skill 的"每功能点多组同义检索"协议。
+4. 请求限速与短期查询缓存（相同 query/page/日期口径复用结果）。
 5. 限速与礼貌抓取策略、缓存；如被 Google 反爬拦截，评估 fallback 到 CNIPA 官方库或代理出口。

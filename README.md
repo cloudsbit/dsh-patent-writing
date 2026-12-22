@@ -4,6 +4,22 @@
 
 插件不生成权利要求书、独立/从属权利要求、正式申请说明书、正式说明书摘要或请求书，也不判断授权概率。正式法律文本由专业专利代理师撰写。
 
+## MCP 检索服务（go-patent-mcp）
+
+插件内置一个独立的 Go MCP stdio 服务（`mcp/`），注册两个工具：
+
+- `search_cn_patents`：中国专利查新（Google Patents JSON 索引；字段检索、翻页、日期口径、被拦显式报错）；
+- `get_patent_detail`：单件详情（权利要求、法律状态、引用、相似文献、同族）。
+
+接入 DSH 的两条命令：
+
+```bash
+npm install          # postinstall 优先用随包 dist 二进制，缺省时尝试本机 go build（需 Go >= 1.25）
+npm run mcp:enable   # 渲染 overlay 到 ~/.dsh/patent-mcp.cordis.yml，并打印 dsh web --patch 启动命令
+```
+
+详见 [mcp/README.md](mcp/README.md)。MCP 只提供可溯源的检索证据；新颖性/创造性分析归 `patent-disclosure` 的第一阶段评估参考（`references/technology-assessment.md`），不写入 MCP。
+
 ## 保留技能
 
 ### `patent-disclosure`
@@ -14,6 +30,8 @@
 - `references/section-language-patterns.md`：技术领域、背景、数据流、硬件连接、公式、状态、效果和替代方案的行文范式。
 - `references/figure-and-table-patterns.md`：结构图、流程图、时序图、状态图、图注和允许使用的技术表格。
 - `assets/technical-disclosure-template.md`：可直接填写的九段式正文与附录模板。
+- `references/technology-assessment.md`：第一阶段——技术方案评估（查新、逐项对比、三档建议或暂缓）。
+- `references/interview-and-ready-gate.md`：第二阶段——技术访谈与 ready 门禁（五方对齐，未确认不成稿）。
 - `references/research-and-prior-art.md`：检索词、来源、对比文件和差异账本。
 - `references/technical-writing-and-evidence.md`：技术建模、九段式写作、公式、效果和验证。
 - `references/data-model-disclosure.md`：机器学习、强化学习、数据平稳化、训练和在线推理专项检查。

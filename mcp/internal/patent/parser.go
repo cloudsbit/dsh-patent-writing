@@ -49,11 +49,16 @@ func parseXHRLimited(body []byte, limit int) (results []Result, totalResults, to
 	totalResults = payload.Results.TotalNumResults
 	totalPages = payload.Results.TotalNumPages
 	results = make([]Result, 0, limit)
+	// The same publication can appear in several clusters (exact match plus
+	// family/similar groupings); dedupe keeps the first occurrence.
+	seen := make(map[string]struct{})
 	for _, cluster := range payload.Results.Cluster {
 		for _, item := range cluster.Result {
 			if item.Patent == nil { continue }
 			p := item.Patent
 			if p.PublicationNumber == "" { continue }
+			if _, duplicate := seen[p.PublicationNumber]; duplicate { continue }
+			seen[p.PublicationNumber] = struct{}{}
 			res := Result{
 				PublicationNumber: p.PublicationNumber,
 				Title:             firstRawString(p.Title),
@@ -66,7 +71,10 @@ func parseXHRLimited(body []byte, limit int) (results []Result, totalResults, to
 				PatentURL:         "https://patents.google.com/patent/" + p.PublicationNumber + "/en",
 			}
 			for _, inv := range rawStringList(p.Inventor) {
-				if cleaned := cleanText(inv); cleaned != "" { res.Inventors = append(res.Inventors, cleaned) }
+				// A single inventor string may pack several names with "; ".
+				for _, piece := range strings.Split(inv, ";") {
+					if cleaned := cleanText(piece); cleaned != "" { res.Inventors = append(res.Inventors, cleaned) }
+				}
 			}
 			results = append(results, res)
 			if len(results) >= limit { return results, totalResults, totalPages, parseOK, nil }

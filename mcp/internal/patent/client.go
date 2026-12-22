@@ -30,6 +30,18 @@ type SearchOptions struct {
 	SortBy     string // relevance | newest
 }
 
+// fetchError carries the classification that decides retry behavior and the
+// user-facing blocked reason. Permanent errors (4xx other than 429/408) must
+// not be retried.
+type fetchError struct {
+	status     int
+	retryable  bool
+	retryAfter time.Duration // honored for 429 responses
+	msg        string
+}
+
+func (e *fetchError) Error() string { return e.msg }
+
 type Client struct {
 	httpClient *http.Client
 	userAgent  string
@@ -40,7 +52,7 @@ func NewClient(timeout time.Duration) *Client {
 	if timeout <= 0 { timeout = 45 * time.Second }
 	return &Client{
 		httpClient: &http.Client{Timeout: timeout},
-		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.2",
+		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.3",
 		maxRetries: 3,
 	}
 }
@@ -67,6 +79,9 @@ func (o SearchOptions) buildExpr() (string, error) {
 		return "", fmt.Errorf("date_field must be filing, publication or priority")
 	}
 	compact := func(d string) string { return strings.ReplaceAll(d, "-", "") }
+	// Google Patents date operators are inclusive of the given day
+	// (after:D = on/after D, before:D = on/before D per upstream docs);
+	// callers needing an exclusive upper bound should pass date_to + 1 day.
 	if o.DateFrom != "" { parts = append(parts, "after:"+field+":"+compact(o.DateFrom)) }
 	if o.DateTo != "" { parts = append(parts, "before:"+field+":"+compact(o.DateTo)) }
 	return strings.Join(parts, " AND "), nil
@@ -82,6 +97,41 @@ func (c *Client) SearchURL(opts SearchOptions) (string, string, error) {
 	return xhrBase + "?" + values.Encode(), expr, nil
 }
 
+// fetchWithRetry runs fetch with classified retries: 429 honors Retry-After,
+// 5xx and transport errors back off 2s/4s; other 4xx (403 included) fail
+// immediately. Context cancellation interrupts both requests and backoff.
+func (c *Client) fetchWithRetry(ctx context.Context, requestURL string) ([]byte, error) {
+	var body []byte
+	var lastErr error
+	for attempt := 0; attempt < c.maxRetries; attempt++ {
+		if attempt > 0 {
+			delay := time.Duration(attempt) * 2 * time.Second
+			if fe, ok := lastErr.(*fetchError); ok && fe.retryAfter > 0 {
+				if fe.retryAfter > 30*time.Second { fe.retryAfter = 30 * time.Second }
+				delay = fe.retryAfter
+			}
+			if err := sleepContext(ctx, delay); err != nil { return nil, err }
+		}
+		body, lastErr = c.fetch(ctx, requestURL)
+		if lastErr == nil { return body, nil }
+		if ctx.Err() != nil { return nil, ctx.Err() }
+		fe, ok := lastErr.(*fetchError)
+		if ok && !fe.retryable { return nil, fe }
+	}
+	return nil, lastErr
+}
+
+func sleepContext(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse, error) {
 	limit := opts.Limit
 	if limit <= 0 { limit = 10 }
@@ -94,14 +144,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 		return SearchResponse{Query: opts.Query, SearchURL: searchURL, Blocked: false, ParseOK: false, Notice: defaultNotice}, err
 	}
 
-	var body []byte
-	var lastErr error
-	for attempt := 0; attempt < c.maxRetries; attempt++ {
-		if attempt > 0 { time.Sleep(time.Duration(attempt) * 2 * time.Second) }
-		body, lastErr = c.fetch(ctx, searchURL)
-		if lastErr == nil { break }
-		if ctx.Err() != nil { break }
-	}
+	body, lastErr := c.fetchWithRetry(ctx, searchURL)
 	if lastErr != nil {
 		return SearchResponse{
 			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
@@ -140,14 +183,7 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 	if err := ValidatePublicationNumber(pub); err != nil { return DetailResponse{}, err }
 	detailURL := detailBase + pub + "/en"
 
-	var body []byte
-	var lastErr error
-	for attempt := 0; attempt < c.maxRetries; attempt++ {
-		if attempt > 0 { time.Sleep(time.Duration(attempt) * 2 * time.Second) }
-		body, lastErr = c.fetch(ctx, detailURL)
-		if lastErr == nil { break }
-		if ctx.Err() != nil { break }
-	}
+	body, lastErr := c.fetchWithRetry(ctx, detailURL)
 	if lastErr != nil {
 		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(),
 			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: lastErr.Error(), Notice: detailNotice}, nil
@@ -168,28 +204,49 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 	return resp, nil
 }
 
-func (c *Client) fetch(ctx context.Context, searchURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
+// fetch performs one HTTP GET and classifies the outcome into fetchError.
+func (c *Client) fetch(ctx context.Context, requestURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil { return nil, fmt.Errorf("build request: %w", err) }
 	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Accept", "application/json, text/html, */*")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("Referer", "https://patents.google.com/")
 	resp, err := c.httpClient.Do(req)
-	if err != nil { return nil, fmt.Errorf("Google Patents request failed: %w", err) }
+	if err != nil {
+		return nil, &fetchError{retryable: true, msg: fmt.Sprintf("Google Patents request failed: %v", err)}
+	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil { return nil, fmt.Errorf("read response: %w", err) }
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return nil, fmt.Errorf("Google Patents returned HTTP %d (rate limited or unavailable; retry later)", resp.StatusCode)
-	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("Google Patents returned HTTP %d (access denied; consider proxy configuration)", resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Google Patents returned HTTP %d", resp.StatusCode)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if readErr != nil { return nil, &fetchError{retryable: true, msg: fmt.Sprintf("read response: %v", readErr)} }
+	status := resp.StatusCode
+	switch {
+	case status == http.StatusTooManyRequests:
+		return nil, &fetchError{status: status, retryable: true, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")), msg: "Google Patents returned HTTP 429 (rate limited; backing off per Retry-After)"}
+	case status == http.StatusRequestTimeout:
+		return nil, &fetchError{status: status, retryable: true, msg: "Google Patents returned HTTP 408 (request timeout; retrying)"}
+	case status == http.StatusForbidden || status == http.StatusUnauthorized:
+		return nil, &fetchError{status: status, retryable: false, msg: fmt.Sprintf("Google Patents returned HTTP %d (access denied; consider proxy configuration; not retried)", status)}
+	case status >= 500:
+		return nil, &fetchError{status: status, retryable: true, msg: fmt.Sprintf("Google Patents returned HTTP %d (server error; retrying)", status)}
+	case status != http.StatusOK:
+		return nil, &fetchError{status: status, retryable: false, msg: fmt.Sprintf("Google Patents returned HTTP %d", status)}
 	}
 	return body, nil
+}
+
+// parseRetryAfter understands seconds and HTTP-date forms; unknown forms
+// return 0 and the caller falls back to its default backoff.
+func parseRetryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" { return 0 }
+	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if when, err := http.ParseTime(value); err == nil {
+		if d := time.Until(when); d > 0 { return d }
+	}
+	return 0
 }
 
 func sourceLabel() string { return "Google Patents (web index; not an official CNIPA API)" }

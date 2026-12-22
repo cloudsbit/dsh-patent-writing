@@ -15,6 +15,8 @@
     "scripts",
     "skills",
     "mcp/launcher",
+    "mcp/dist",
+    "mcp/patent-mcp.cordis.yml",
     "mcp/Makefile",
     "mcp/go.mod",
     "mcp/go.sum",
@@ -34,6 +36,8 @@
   "scripts": {
     "skills:install": "node scripts/install-skills.mjs",
     "skills:check": "node scripts/install-skills.mjs --check",
+    "postinstall": "node scripts/postinstall.mjs",
+    "mcp:enable": "node scripts/enable-mcp.mjs",
     "mcp:build": "make -C mcp binaries",
     "mcp:release": "make -C mcp release",
     "test": "node scripts/check-skills.mjs"

@@ -70,6 +70,54 @@ func TestParseXHRLimitedExtractsPatent(t *testing.T) {
 	if r.PatentURL != "https://patents.google.com/patent/CN123456A/en" { t.Fatalf("unexpected url: %s", r.PatentURL) }
 }
 
+// Variant payload: inventor packed as a "A;B" string, assignee as an array,
+// and the same publication repeated across two clusters — must dedupe.
+const variantXHR = `{
+  "results": {
+    "total_num_results": 2,
+    "total_num_pages": 1,
+    "cluster": [
+      {
+        "result": [
+          {
+            "patent": {
+              "publication_number": "CN777777A",
+              "title": "变体字段样本",
+              "assignee": ["公司甲", "公司乙"],
+              "inventor": "王五;赵六"
+            }
+          }
+        ]
+      },
+      {
+        "result": [
+          {
+            "patent": { "publication_number": "CN777777A", "title": "变体字段样本(重复)" }
+          },
+          {
+            "patent": { "publication_number": "CN888888B" }
+          }
+        ]
+      }
+    ]
+  }
+}`
+
+func TestParseXHRLimitedVariantFieldsAndDedupe(t *testing.T) {
+	got, total, pages, parseOK, err := parseXHRLimited([]byte(variantXHR), 10)
+	if err != nil { t.Fatal(err) }
+	if !parseOK { t.Fatal("parseOK should be true") }
+	if total != 2 || pages != 1 { t.Fatalf("unexpected totals: %d %d", total, pages) }
+	if len(got) != 2 { t.Fatalf("want 2 deduped results, got %d: %+v", len(got), got) }
+	first := got[0]
+	if first.PublicationNumber != "CN777777A" { t.Fatalf("unexpected first: %s", first.PublicationNumber) }
+	if first.Title != "变体字段样本" { t.Fatalf("duplicate should keep first occurrence title: %s", first.Title) }
+	if len(first.Inventors) != 2 || first.Inventors[0] != "王五" || first.Inventors[1] != "赵六" {
+		t.Fatalf("inventor string should split on ';': %v", first.Inventors)
+	}
+	if got[1].PublicationNumber != "CN888888B" { t.Fatalf("unexpected second: %+v", got[1]) }
+}
+
 func TestParseXHRLimitedWithoutResultsIsNotOK(t *testing.T) {
 	_, _, _, parseOK, err := parseXHRLimited([]byte(`{"foo":1}`), 10)
 	if err == nil { t.Fatal("want error for missing results object") }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -25,7 +26,7 @@ func main() {
 		mcp.WithNumber("limit", mcp.Description("Maximum records to return (1-50; default 10)")),
 		mcp.WithNumber("page", mcp.Description("1-based result page (default 1); total_results/total_pages in the response tell whether more pages exist")),
 		mcp.WithString("date_from", mcp.Description("Optional lower bound YYYY-MM-DD")),
-		mcp.WithString("date_to", mcp.Description("Optional upper bound YYYY-MM-DD")),
+		mcp.WithString("date_to", mcp.Description("Optional upper bound YYYY-MM-DD; the day itself is included by the upstream date operators — pass the next day for an exclusive bound")),
 		mcp.WithString("date_field", mcp.Description("Which date the bounds apply to: filing (default), publication or priority. Note: filings younger than 18 months may not be published yet; zero hits is not proof of absence")),
 		mcp.WithString("sort_by", mcp.Description("Optional sort: relevance or newest")),
 	)
@@ -36,10 +37,10 @@ func main() {
 		if query == "" && title == "" && abstract == "" && claims == "" && applicant == "" {
 			return mcp.NewToolResultError("at least one of query, title, abstract, claims or applicant is required"), nil
 		}
-		limit := 10
-		if n, ok := args["limit"].(float64); ok { limit = int(n) }
-		page := 1
-		if n, ok := args["page"].(float64); ok { page = int(n) }
+		limit, err := intArg(args, "limit", 10)
+		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
+		page, err := intArg(args, "page", 1)
+		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
 		dateFrom, dateTo, dateField, sortBy := str("date_from"), str("date_to"), str("date_field"), str("sort_by")
 		if sortBy != "" && sortBy != "relevance" && sortBy != "newest" { return mcp.NewToolResultError("sort_by must be relevance or newest"), nil }
 		if dateField != "" && dateField != "filing" && dateField != "publication" && dateField != "priority" {
@@ -71,8 +72,8 @@ func main() {
 	mcpServer.AddTool(detailTool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := request.GetArguments()
 		pub, _ := args["publication_number"].(string)
-		claimsLimit := 20
-		if n, ok := args["claims_limit"].(float64); ok { claimsLimit = int(n) }
+		claimsLimit, err := intArg(args, "claims_limit", 20)
+		if err != nil { return mcp.NewToolResultError(err.Error()), nil }
 		if claimsLimit < 0 || claimsLimit > 100 { return mcp.NewToolResultError("claims_limit must be between 0 and 100"), nil }
 		if err := patent.ValidatePublicationNumber(pub); err != nil { return mcp.NewToolResultError(err.Error()), nil }
 		result, err := client.FetchDetail(ctx, pub, claimsLimit)
@@ -83,4 +84,15 @@ func main() {
 		return mcp.NewToolResultText(string(payload)), nil
 	})
 	if err := server.ServeStdio(mcpServer); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+}
+
+// intArg reads an optional JSON number argument and rejects non-integer
+// values (JSON numbers arrive as float64; 10.5 must not be silently truncated).
+func intArg(args map[string]any, name string, def int) (int, error) {
+	value, present := args[name]
+	if !present || value == nil { return def, nil }
+	number, ok := value.(float64)
+	if !ok { return def, fmt.Errorf("%s must be a number", name) }
+	if number != math.Trunc(number) { return def, fmt.Errorf("%s must be an integer", name) }
+	return int(number), nil
 }
