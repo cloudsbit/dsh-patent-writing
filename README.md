@@ -267,7 +267,7 @@ npm pack --pack-destination dist-pack
 ```
 
 - 构建参数统一为 `-trimpath -ldflags "-s -w -buildid="` 与 `CGO_ENABLED=0`（纯静态）。
-- 当前 `package.json` 版本为 0.6.3，MCP 服务版本为 0.7.0（`mcp/cmd/patent-mcp/main.go`）；发版前按需对齐版本号。
+- 当前 `package.json` 版本为 0.7.0，MCP 服务版本为 0.10.0（`mcp/internal/patent/provider.go` 的 `Version` 常量）；两者独立演进，发版前按需对齐。
 - 仓库内补充文档（未随 npm 包分发）：`docs/INSTALL.md`（更细的打包、安装、pnpm 白名单与发版步骤）、`mcp/README.md`（MCP 工具 schema、可靠性语义、跨平台分发与 roadmap）、`docs/EPUB-MCP-FEASIBILITY.md` 与 `epub-poc/`（EPUB 检索通道可行性调研，不是随包功能）。
 - 已移除的旧版独立专利技能：`patent-init`、`patent-loop`、`patent-research`、`patent-experiment`、`patent-chapters`、`patent-writing-quality`、`patent-de-ai`、`patent-effect-contrast`、`patent-figure-design`、`patent-claims`、`patent-application`、`patent-review`、`patent-services`。其中有用的规则已合并进 `patent-disclosure`，安装器会清理这些旧目录。
 
