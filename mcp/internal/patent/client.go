@@ -87,6 +87,7 @@ type Client struct {
 	httpClient *http.Client
 	userAgent  string
 	maxRetries int
+	guard      *guard
 }
 
 func NewClient(timeout time.Duration) *Client {
@@ -95,8 +96,9 @@ func NewClient(timeout time.Duration) *Client {
 	}
 	return &Client{
 		httpClient: &http.Client{Timeout: timeout},
-		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.6.3",
+		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.7.0",
 		maxRetries: 3,
+		guard:      newGuard(),
 	}
 }
 
@@ -183,26 +185,52 @@ func (c *Client) SearchURL(opts SearchOptions) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	values := url.Values{}
-	values.Set("expr", expr)
+	// Google Patents /xhr/query nests the real query inside a single "url"
+	// parameter that itself carries percent-encoded sub-params, e.g.
+	//   ?url=expr%3D%2522foo%2522%2BAND%2B%2522bar%2522
+	// So build the inner query string, escape it once, and hand it to the
+	// outer "url" value. Top-level expr/sort/page params return HTTP 400.
+	inner := "expr=" + url.QueryEscape(expr)
 	if opts.SortBy == "newest" {
-		values.Set("sort", "new")
+		inner += "&sort=new"
 	}
 	if opts.Page > 1 {
-		values.Set("page", strconv.Itoa(opts.Page))
+		inner += "&page=" + strconv.Itoa(opts.Page)
 	}
+	values := url.Values{}
+	values.Set("url", inner)
 	return xhrBase + "?" + values.Encode(), expr, nil
 }
 
-// fetchWithRetry runs fetch with classified retries: 429 honors Retry-After,
-// 5xx and transport errors back off 2s/4s; other 4xx (403 included) fail
-// immediately. Context cancellation interrupts both requests and backoff.
+// fetchCached answers identical requests from the response cache, collapses
+// concurrent identical requests into one upstream call (singleflight), and
+// only then performs the rate-limited, breaker-protected retry loop. The TTL
+// distinguishes search (24h) from detail pages (7d).
+func (c *Client) fetchCached(ctx context.Context, requestURL string, ttl time.Duration) ([]byte, error) {
+	key := cacheKey(requestURL)
+	if body, ok := c.guard.cacheGet(key); ok {
+		return body, nil
+	}
+	body, err := c.guard.singleflight(ctx, key, func() ([]byte, error) {
+		return c.fetchWithRetry(ctx, requestURL)
+	})
+	if err == nil && body != nil {
+		c.guard.cachePut(key, body, ttl)
+	}
+	return body, err
+}
+
+// fetchWithRetry runs fetch through the shared guard: the rate limiter spaces
+// requests and the circuit breaker pauses all traffic after 503/429 instead of
+// hammering a blocked exit IP. 429 honors Retry-After; 5xx and transport
+// errors back off exponentially with jitter; other 4xx (403 included) fail
+// immediately. Context cancellation interrupts waits, requests and backoff.
 func (c *Client) fetchWithRetry(ctx context.Context, requestURL string) ([]byte, error) {
 	var body []byte
 	var lastErr error
 	for attempt := 0; attempt < c.maxRetries; attempt++ {
 		if attempt > 0 {
-			delay := time.Duration(attempt) * 2 * time.Second
+			delay := retryDelay(attempt - 1)
 			if fe, ok := lastErr.(*fetchError); ok && fe.retryAfter > 0 {
 				if fe.retryAfter > 30*time.Second {
 					fe.retryAfter = 30 * time.Second
@@ -213,16 +241,36 @@ func (c *Client) fetchWithRetry(ctx context.Context, requestURL string) ([]byte,
 				return nil, err
 			}
 		}
+		if err := c.guard.wait(ctx); err != nil {
+			return nil, err
+		}
 		body, lastErr = c.fetch(ctx, requestURL)
 		if lastErr == nil {
+			c.guard.success()
 			return body, nil
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		fe, ok := lastErr.(*fetchError)
-		if ok && !fe.retryable {
+		if !ok {
+			// transport-level error: back off and retry without tripping
+			continue
+		}
+		if !fe.retryable {
 			return nil, fe
+		}
+		// 5xx/429/408: trip the shared breaker so every tool stops hitting
+		// the upstream while it is rate-limiting or blocking the exit IP.
+		if fe.status == http.StatusTooManyRequests || fe.status >= 500 {
+			c.guard.trip(fe.msg, fe.retryAfter)
+			if fe.retryAfter > 0 {
+				// honor Retry-After once inside this request; the breaker
+				// covers further requests
+				if err := sleepContext(ctx, fe.retryAfter); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return nil, lastErr
@@ -257,7 +305,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (SearchResponse
 		return SearchResponse{Query: opts.Query, SearchURL: searchURL, Blocked: false, ParseOK: false, Notice: defaultNotice}, err
 	}
 
-	body, lastErr := c.fetchWithRetry(ctx, searchURL)
+	body, lastErr := c.fetchCached(ctx, searchURL, cacheTTLSearch)
 	if lastErr != nil {
 		return SearchResponse{
 			Query: opts.Query, Expr: expr, SearchURL: searchURL, Source: sourceLabel(),
@@ -304,7 +352,7 @@ func (c *Client) FetchDetail(ctx context.Context, pub string, claimsLimit int) (
 	}
 	detailURL := detailBase + pub + "/en"
 
-	body, lastErr := c.fetchWithRetry(ctx, detailURL)
+	body, lastErr := c.fetchCached(ctx, detailURL, cacheTTLDetail)
 	if lastErr != nil {
 		return DetailResponse{PublicationNumber: pub, DetailURL: detailURL, Source: sourceLabel(),
 			RetrievedAt: nowUTC(), ParseOK: false, Blocked: true, BlockedReason: lastErr.Error(), Notice: detailNotice}, nil

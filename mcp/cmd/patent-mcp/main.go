@@ -15,7 +15,7 @@ import (
 
 func main() {
 	client := patent.NewClient(45 * time.Second)
-	mcpServer := server.NewMCPServer("go-patent-mcp", "0.6.3")
+	mcpServer := server.NewMCPServer("go-patent-mcp", "0.7.0")
 	tool := mcp.NewTool("search_cn_patents",
 		mcp.WithDescription("Search Chinese patent publications through the Google Patents web index (JSON endpoint). Returns candidate records for prior-art review; zero hits can also mean blocked access or the 18-month publication blind spot, so check blocked/parse_ok in the response. Not a legal novelty conclusion."),
 		mcp.WithString("query", mcp.Description("Structured mode (default): technical keywords matched per term_mode (phrase = exact phrase, terms = whitespace-split quoted terms AND-joined — use terms for prior-art recall). Raw mode (raw_expression=true): a complete Google Patents expression, passed through as-is; date params still apply and field params are rejected")),
