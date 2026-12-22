@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-patent-writing",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Agent-facing patent technical-disclosure skill for DeepSeek Harness with preflight guidance, a nine-section agent template, terminology and enablement checks, algorithm/data-model guidance, figures, review, and Word delivery without claims or patent-application drafting.",
   "type": "module",
   "main": "lib/index.js",
