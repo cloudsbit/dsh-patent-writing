@@ -4,6 +4,8 @@
 
 插件不生成权利要求书、独立/从属权利要求、正式申请说明书、正式说明书摘要或请求书，也不判断授权概率。正式法律文本由专业专利代理师撰写。
 
+打包、安装、接入 DSH 与发版的完整步骤见 [docs/INSTALL.md](docs/INSTALL.md)（含 pnpm postinstall 白名单、Windows 差异与验证清单）。
+
 ## MCP 检索服务（go-patent-mcp）
 
 插件内置一个独立的 Go MCP stdio 服务（`mcp/`），注册两个工具：
