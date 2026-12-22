@@ -18,8 +18,15 @@
 
 ## 可行路线与成本
 
+1. **headed Chrome MCP（可行，成本中高）**：`xvfb-run`（本机未装，需 `apt install xvfb`）或桌面环境运行真实 headed Chrome + TLS 代理 + CDP 驱动。架构：独立 Node MCP 服务（epub-mcp），工具 `search_cnipa(query, page)` / `get_cnipa_detail(pub)`，内部维护会话保活（挑战 cookie 有效期内复用浏览器实例）。风险：瑞数升级即失效、IP 封禁需代理池、WAF 绕过处于灰色地带（仅查询公开数据）、并发能力差（单浏览器实例串行）。
+2. **维持现状（推荐）**：Google Patents MCP 已覆盖初筛（字段检索/翻页/同族），Skill 已写死"正式交底前在 epub.cnipa.gov.cn 人工复核"纪律。epub 直连的增量价值主要是官方库时效性与收录完整性，人工复核成本可控。
+3. **不推荐**：逆向瑞数 cookie 算法纯 HTTP 实现（极度脆弱、逆向成本高、升级即废）。
+
+## PoC 产物（epub-poc/，未纳入 npm 发布包）
 
 - `poc.mjs`：TLS 代理 + HTTP 代理两种模式（本沙箱禁 chrome 连 127.0.0.1 高端口，HTTP 代理模式可用）
 - `probe.mjs`：挑战流逐请求观测（202→JS→cookie→400 循环的证据链）
 - `variants.mjs`：四种 headless 变体对比（全部 400）
 - `replay.mjs`：cookie 重放与页内 fetch（均 400）
+
+若后续决定做路线 1：安装 xvfb → 用 headed chrome 替换 probe.mjs 的 launch 参数（`headless:false` + `xvfb-run`）复跑本目录脚本 → 通过后再封装 MCP 工具。
