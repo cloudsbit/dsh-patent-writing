@@ -51,11 +51,16 @@ pnpm ≥10 默认忽略依赖包的构建脚本，安装时会提示：
 
 后果：postinstall 不会自动构建 MCP 二进制。三种处理方式（任选其一）：
 
-1. **profile 白名单**（推荐）：在 <DSH_HOME>/profiles/<profile>/pnpm-workspace.yaml 增加：
+1. **profile 白名单**（推荐）：在 <DSH_HOME>/profiles/<profile>/pnpm-workspace.yaml 增加（键名随 pnpm 版本不同：pnpm ≥11 实测用 `allowBuilds`，旧版为 `onlyBuiltDependencies`）：
+
+   ```yaml
+   allowBuilds:
+     dsh-plugin-patent-writing: true   # pnpm 11（本机实测）
+   ```
 
    ```yaml
    onlyBuiltDependencies:
-     - dsh-plugin-patent-writing
+     - dsh-plugin-patent-writing       # pnpm 10
    ```
 
    然后重跑第 3 步的 dsh plugin add。
