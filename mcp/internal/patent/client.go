@@ -95,7 +95,7 @@ func NewClient(timeout time.Duration) *Client {
 	}
 	return &Client{
 		httpClient: &http.Client{Timeout: timeout},
-		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.3",
+		userAgent:  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 go-patent-mcp/0.6.3",
 		maxRetries: 3,
 	}
 }
