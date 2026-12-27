@@ -6,7 +6,7 @@
 
 | 依赖 | 用途 | 最低版本 |
 | --- | --- | --- |
-| Node.js | 插件打包、技能安装脚本 | 18 |
+| Node.js | 插件打包、技能安装脚本 | 24.22.3+（24.x）或 26.13.1+（随 DSH 0.4） |
 | Go | 构建 MCP 检索服务二进制 | 1.25 |
 | pnpm | DSH profile 插件依赖管理（由 dsh CLI 调用） | 随 DSH |
 
@@ -30,7 +30,9 @@ npm pack --pack-destination dist-pack
 # 产物：dist-pack/dsh-plugin-patent-writing-<version>.tgz（约 61KB，源码模式）
 ```
 
-package.json 的 files 已包含 mcp/launcher、mcp/patent-mcp.cordis.yml 与 Go 源码；若希望**随包分发预编译二进制**（离线安装），在 pack 前执行过 make -C mcp release 即可——files 同样包含 mcp/dist，包体会增大约 5×8MB。
+package.json 的 files 已包含 mcp/launcher、mcp/patent-mcp.cordis.yml 与 Go 源码；若希望**随包分发预编译二进制**（离线安装），在 pack 前执行过 make -C mcp release 即可——files 同样包含 mcp/dist，包体会随之增大。
+
+注意：`mcp/.gitignore` 的 `dist/` 规则会让 npm 打包时**静默排除** `mcp/dist`（即使 files 列了它），所以仓库另有 `mcp/.npmignore`（只忽略 `bin/`、`.gocache/`）让预编译二进制能进 tarball。没有随包二进制时，postinstall 只能回退到 GitHub release 下载或本地 Go ≥1.25 构建；本机 Go 1.21 无法构建。
 
 ## 3. 安装插件到 DSH profile
 

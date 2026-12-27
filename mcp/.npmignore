@@ -1,0 +1,4 @@
+# npm packaging rules for mcp/: unlike .gitignore, these keep mcp/dist (the prebuilt
+# go-patent-mcp binaries) in the tarball when package.json "files" lists mcp/dist.
+bin/
+.gocache/

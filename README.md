@@ -32,7 +32,7 @@
 
 | 依赖 | 用途 | 最低版本 |
 | --- | --- | --- |
-| Node.js | 打包、技能安装、postinstall、诊断脚本 | 18 |
+| Node.js | 打包、技能安装、postinstall、诊断脚本 | 24.22.3+（24.x）或 26.13.1+（与 DSH 0.4 要求一致） |
 | Go | 仅从源码构建 MCP 二进制时需要 | 1.25 |
 | pnpm | 由 DSH 插件管理调用，安装 profile 依赖 | 随 DSH |
 | Office / 图表工具 | 撰写阶段生成和渲染 Word 交底书与附图 | 随 DSH 技能环境 |
@@ -277,7 +277,7 @@ npm pack --pack-destination dist-pack
 - 检索与详情请求全局限流约 6 次/分钟，批量查新需要耐心；被拦时等待熔断结束或配置代理。
 - 详情字段为尽力解析，法律状态与权利要求须在官方库复核；`legal_status` 仅为低置信提示。
 - 没有授权概率、法律意见、权利要求或正式申请文件生成能力；交底书仍需专业专利代理师审核与撰写。
-- 本插件未声明 `engines.dsh` 版本约束；面向 DSH 0.3.x 插件格式与当前技能/Office/图表工具环境编写。
+- `package.json` 声明 `engines.dsh: ^0.4.0-rc.1`，只加载到 DSH 0.4.0-rc.1 及之后的 0.4.x；技能按 DSH 0.4 的技能/Office（`office` 技能与 `document_render`、`document_convert`、`document_recalculate` 工具）/图表工具环境编写。
 
 ## 设计原则
 

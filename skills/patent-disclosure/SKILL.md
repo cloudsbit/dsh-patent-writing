@@ -204,7 +204,7 @@ description: 为专业专利代理师编写或审查发明专利技术交底书�
 9. 对算法类方案加载 `references/data-model-disclosure.md`；对硬件类方案补齐接口、信号方向、供电、保护和量程边界。
 10. 按 `references/figure-and-table-patterns.md` 设计附图、图注、图例和允许使用的技术表格。
 11. 执行可实现性、术语、缩写、效果边界和图文一致性审查。
-12. 用 office-docx 生成或修改Word，用 office-render 检查页面、表格、图片、空白页和裁切。
+12. 加载 office 技能生成或修改Word，用 document_render 检查页面、表格、图片、空白页和裁切（需要 PDF 时用 document_convert）。
 13. 交付交底书、可编辑附图源和附录后停止，不生成权利要求或正式申请文件。
 
 ## 可实现性门禁

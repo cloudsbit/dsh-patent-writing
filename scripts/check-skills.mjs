@@ -77,6 +77,23 @@ if (disclosure.includes('学术型技术研究报告') || disclosure.includes('�
 if (disclosure.includes('保密等级') || disclosure.includes('保密范围')) {
   errors.push('patent-disclosure: obsolete confidentiality fields remain');
 }
+// DSH retired the office-* skills (v0.2.2-alpha.3, v0.2.2-rc.5) and renamed the
+// office_* tools to document_* (v0.2.3-alpha.2); the skill must name the current ones.
+for (const legacy of [
+  'office-docx',
+  'office-pptx',
+  'office-xlsx',
+  'office-render',
+  'office-recalculate',
+  'office-export-pdf',
+  'office_render',
+  'office_recalculate',
+  'office_convert'
+]) {
+  if (disclosure.includes(legacy)) {
+    errors.push(`patent-disclosure: retired Office skill/tool name remains: ${legacy} (use the office skill and document_* tools)`);
+  }
+}
 
 const references = [
   'feature-mining.md',
