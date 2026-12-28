@@ -4,6 +4,10 @@
 
 > 重要：通过 Google Patents 网页索引（XHR JSON 端点）检索，不是 CNIPA 官方 API；结果不保证完整性，不构成新颖性、创造性或法律结论。**零命中不等于不存在**：可能是访问被拦（看 `blocked`/`parse_ok`）或申请在 18 个月公布盲区内。正式交底前请在 CNIPA 官方公布库(epub.cnipa.gov.cn)复核原文。
 
+## MCP 协议层（v0.11.0）
+
+v0.11.0 起协议层从 `mark3labs/mcp-go` 迁移到官方 SDK `github.com/modelcontextprotocol/go-sdk`（v1.8.0，低层 `Server.AddTool` API）：工具输入 schema 手动管理（`cmd/patent-mcp/schemas.go`），输入校验、错误语义与 JSON 输出格式保持不变，对客户端可见的 tools/list 与工具行为逐字节兼容。
+
 ## 工具 schema (v0.3)
 
 ### get_patent_detail

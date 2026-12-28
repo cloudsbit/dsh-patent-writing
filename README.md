@@ -1,6 +1,6 @@
 # dsh-plugin-patent-writing
 
-面向 DeepSeek Harness（DSH）的发明专利技术交底书插件。插件由三部分组成：两个 DSH 技能（`patent-disclosure`、`diagram-design`）、一个可选的 MCP 中国专利检索服务（`go-patent-mcp`，MCP 服务版本 0.7.0），以及一个轻量的 Host 插件行。它帮助发明人和专利代理师把技术问题、结构、公式、算法、数据流程、状态控制、实施方式、效果依据和创新差异，整理成可供专业专利代理师使用的**填写前须知＋九段式正文＋附录**技术交底书，并支持功能点挖掘、技术方案评估、技术访谈与 ready 门禁的跨会话落盘流程。
+面向 DeepSeek Harness（DSH）的发明专利技术交底书插件。插件由三部分组成：两个 DSH 技能（`patent-disclosure`、`diagram-design`）、一个可选的 MCP 中国专利检索服务（`go-patent-mcp`，MCP 服务版本 0.11.0），以及一个轻量的 Host 插件行。它帮助发明人和专利代理师把技术问题、结构、公式、算法、数据流程、状态控制、实施方式、效果依据和创新差异，整理成可供专业专利代理师使用的**填写前须知＋九段式正文＋附录**技术交底书，并支持功能点挖掘、技术方案评估、技术访谈与 ready 门禁的跨会话落盘流程。
 
 插件不生成权利要求书、独立/从属权利要求、正式申请说明书、正式说明书摘要或请求书，也不判断授权概率或输出法律结论；正式法律文本由专业专利代理师撰写。MCP 检索结果只是可溯源的查新候选证据，不构成新颖性、创造性或法律结论。
 
@@ -193,7 +193,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion
 
 通用技术报告绘图支持，用于系统图、流程图、状态图和连接关系图，优先使用 Graphviz / Mermaid / HTML，保持黑白、可编辑和可验证。它不是专利技能，也不生成法律文书。
 
-## MCP 工具参考：`go-patent-mcp` 0.7.0
+## MCP 工具参考：`go-patent-mcp` 0.11.0
 
 独立 Go MCP stdio 服务，位于 `mcp/`，通过 Google Patents 网页索引的 XHR JSON 端点检索中国专利公开文献，并抓取单件详情页。**不是 CNIPA 官方 API**；结果不保证完整性，不构成新颖性、创造性或法律结论。**零命中不等于不存在**：可能是访问被拦（查看 `blocked` / `parse_ok`）或申请处于 18 个月公布盲区内。正式交底前请在 CNIPA 官方公布库（epub.cnipa.gov.cn）复核原文。
 
@@ -267,7 +267,7 @@ npm pack --pack-destination dist-pack
 ```
 
 - 构建参数统一为 `-trimpath -ldflags "-s -w -buildid="` 与 `CGO_ENABLED=0`（纯静态）。
-- 当前 `package.json` 版本为 0.7.0，MCP 服务版本为 0.10.0（`mcp/internal/patent/provider.go` 的 `Version` 常量）；两者独立演进，发版前按需对齐。
+- 当前 `package.json` 版本为 0.7.2，MCP 服务版本为 0.11.0（`mcp/internal/patent/provider.go` 的 `Version` 常量）；两者独立演进，发版前按需对齐。
 - 仓库内补充文档（未随 npm 包分发）：`docs/INSTALL.md`（更细的打包、安装、pnpm 白名单与发版步骤）、`mcp/README.md`（MCP 工具 schema、可靠性语义、跨平台分发与 roadmap）、`docs/EPUB-MCP-FEASIBILITY.md` 与 `epub-poc/`（EPUB 检索通道可行性调研，不是随包功能）。
 - 已移除的旧版独立专利技能：`patent-init`、`patent-loop`、`patent-research`、`patent-experiment`、`patent-chapters`、`patent-writing-quality`、`patent-de-ai`、`patent-effect-contrast`、`patent-figure-design`、`patent-claims`、`patent-application`、`patent-review`、`patent-services`。其中有用的规则已合并进 `patent-disclosure`，安装器会清理这些旧目录。
 
