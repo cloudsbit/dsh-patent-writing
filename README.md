@@ -11,7 +11,7 @@
 | Host 插件行 `dsh-plugin-patent-writing` | `cordis.patch.yml` | 轻量入口，`lib/index.js` 的 `apply` 为空，不注册模型工具，MCP 未启用时技能仍可用 |
 | 技能 `patent-disclosure` | 安装到 `~/.dsh/skills/patent-disclosure` | 唯一的专利技能入口：功能点挖掘 → 技术方案评估 → 技术访谈 → 九段式交底书撰写 → 审查与交付 |
 | 技能 `diagram-design` | 安装到 `~/.dsh/skills/diagram-design` | 通用技术报告绘图支持：系统图、流程图、状态图、连接图；不是专利或法律文书生成器 |
-| MCP 服务 `go-patent-mcp` | `@deepseek-ai/dsh-mcp-client` 行 `patent-mcp`（`serverName: patent`，stdio） | 暴露 `mcp__patent__search_cn_patents` 与 `mcp__patent__get_patent_detail` |
+| MCP 服务 `go-patent-mcp` | `@deepseek-ai/dsh-mcp-manager/server` 行 `patent-mcp`（`serverName: patent`，stdio；GUI「连接器」面板只列出该行类型） | 暴露 `mcp__patent__search_cn_patents` 与 `mcp__patent__get_patent_detail` |
 
 - 在 DSH Web 侧边栏的 **Plugins（插件）** 页点击 **Add plugin（添加插件）**，选择本仓库目录或构建出的 `.tgz`；或使用 CLI：`dsh plugin --profile <profile> add file:<tgz>`。
 - 安装插件包后运行技能安装器把两个技能写入技能根目录（见下文「安装」）。安装器会清理旧版遗留的独立专利技能目录。
@@ -89,7 +89,7 @@ node scripts/enable-mcp.mjs --out <path>   # 写到指定路径
 node scripts/enable-mcp.mjs --print        # 只打印渲染后的 overlay
 ```
 
-脚本读取 `mcp/patent-mcp.cordis.yml`，把 `__PLUGIN_ROOT__` 替换为当前平台的 launcher 绝对路径，生成注册 `@deepseek-ai/dsh-mcp-client` 的 `patent-mcp` 行（`serverName: patent`、`transport: stdio`、`args: []`、`failOnStartupError: false`）。启用方式二选一：
+脚本读取 `mcp/patent-mcp.cordis.yml`，把 `__PLUGIN_ROOT__` 替换为当前平台的 launcher 绝对路径，生成 `@deepseek-ai/dsh-mcp-manager/server` 行 `patent-mcp`（`serverName: patent`、`transport: stdio`、`args: []`；该行类型不接受 `failOnStartupError`/`enabled`，启停用行自身的 `disabled` 字段）。声明为 manager 行而不是裸 `dsh-mcp-client` 行，GUI「连接器」面板才能列出并启停它。启用方式二选一：
 
 - **单次启动**：`dsh web --patch "<rendered-file>"`（或 `dsh --profile <profile> --patch ...`）；
 - **持久启用**：把渲染出的 `- insert:` / `- id: patent-mcp` 块合并进 `<DSH_HOME>/cordis.patch.yml`（所有 profile）或 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml`（单个 profile），追加而不是覆盖已有行。
@@ -267,7 +267,7 @@ npm pack --pack-destination dist-pack
 ```
 
 - 构建参数统一为 `-trimpath -ldflags "-s -w -buildid="` 与 `CGO_ENABLED=0`（纯静态）。
-- 当前 `package.json` 版本为 0.7.2，MCP 服务版本为 0.11.0（`mcp/internal/patent/provider.go` 的 `Version` 常量）；两者独立演进，发版前按需对齐。
+- 当前 `package.json` 版本为 0.7.3，MCP 服务版本为 0.11.0（`mcp/internal/patent/provider.go` 的 `Version` 常量）；两者独立演进，发版前按需对齐。
 - 仓库内补充文档（未随 npm 包分发）：`docs/INSTALL.md`（更细的打包、安装、pnpm 白名单与发版步骤）、`mcp/README.md`（MCP 工具 schema、可靠性语义、跨平台分发与 roadmap）、`docs/EPUB-MCP-FEASIBILITY.md` 与 `epub-poc/`（EPUB 检索通道可行性调研，不是随包功能）。
 - 已移除的旧版独立专利技能：`patent-init`、`patent-loop`、`patent-research`、`patent-experiment`、`patent-chapters`、`patent-writing-quality`、`patent-de-ai`、`patent-effect-contrast`、`patent-figure-design`、`patent-claims`、`patent-application`、`patent-review`、`patent-services`。其中有用的规则已合并进 `patent-disclosure`，安装器会清理这些旧目录。
 

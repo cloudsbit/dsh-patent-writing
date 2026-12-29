@@ -7,12 +7,22 @@
 # layer ($DSH_HOME/cordis.patch.yml for every profile, or
 # $DSH_HOME/profiles/<name>/cordis.patch.yml for one profile) without
 # overwriting unrelated rows.
+#
+# The row is declared as an @deepseek-ai/dsh-mcp-manager/server row (not a
+# bare @deepseek-ai/dsh-mcp-client row): the GUI「连接器」(Connectors) panel
+# only lists manager server rows, and the manager reconciles the underlying
+# client instance for us. This schema rejects failOnStartupError/enabled;
+# switch the server off with the row's own "disabled" field.
 - insert:
     - id: patent-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
+      name: '@deepseek-ai/dsh-mcp-manager/server'
       config:
         serverName: patent
         transport: stdio
         command: __PLUGIN_ROOT__
         args: []
-        failOnStartupError: false
+        # env 仅作用于该 MCP 子进程：Go 的 http.Proxy 识别 socks5://（不支持 socks5h://）
+        env:
+          HTTPS_PROXY: socks5://127.0.0.1:65000
+          HTTP_PROXY: socks5://127.0.0.1:65000
+          NO_PROXY: localhost,127.0.0.1
